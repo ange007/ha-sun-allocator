@@ -6,6 +6,7 @@ from typing import Any, Dict
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.sensor import SensorDeviceClass
 
+from ...core.entry_keys import ED_CONFIG, ED_DEVICE_STATUS, ED_GRID_BLOCKED
 from ...const import DOMAIN, CONF_POWER_DISTRIBUTION
 from ..utils import build_device_status, is_device_auto_control_enabled, DEVICE_STATUS_OPTIONS
 from .base_device import BaseSunAllocatorDeviceSensor
@@ -33,19 +34,19 @@ class SunAllocatorDeviceStatusSensor(BaseSunAllocatorDeviceSensor):
             return
 
         pd_data = data.get(CONF_POWER_DISTRIBUTION, {})
-        device_status = data.get("device_status", {})
+        device_status = data.get(ED_DEVICE_STATUS, {})
 
         allocated_power = float(
             (pd_data.get("allocation", {}) or {}).get(self._device_id, 0.0)
         )
         auto_control_on = is_device_auto_control_enabled(
-            data.get("config", {}), self._device_id
+            data.get(ED_CONFIG, {}), self._device_id
         )
         st = device_status.get(self._device_id, {}) or {}
 
         self._attr_native_value = build_device_status(
             self._device_id, device_status, allocated_power, auto_control_on,
-            data.get("grid_blocked", {}),
+            data.get(ED_GRID_BLOCKED, {}),
         )
         retry_count = st.get("retry_count", 0)
         self._attr_extra_state_attributes = {

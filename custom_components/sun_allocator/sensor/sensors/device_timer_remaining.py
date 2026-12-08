@@ -10,6 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.const import UnitOfTime
 
+from ...core.overrides import get_override
 from ...const import (
     DOMAIN,
     SIGNAL_POWER_DISTRIBUTION_UPDATED,
@@ -48,7 +49,7 @@ class SunAllocatorDeviceTimerRemainingSensor(SensorEntity):
         if not data:
             self._attr_native_value = 0
         else:
-            override = data.get("manual_overrides", {}).get(self._device_id)
+            override = get_override(data, self._device_id)
             self._attr_native_value = timed_run_remaining_min(override, dt_util.now())
         self.async_write_ha_state()
 

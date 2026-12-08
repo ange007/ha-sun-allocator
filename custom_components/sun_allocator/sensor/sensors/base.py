@@ -9,6 +9,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.typing import StateType
 
+from ...core.entry_keys import ED_SENSOR_SNAPSHOT
 from ...core.logger import log_error, log_warning, journal_event
 from ...core.solar_optimizer import get_panel_parameters_with_fallbacks
 from ..utils import (
@@ -432,7 +433,7 @@ class BaseSunAllocatorSensor(SensorEntity, ABC):
         """Drop the cached input snapshot for this config entry, if present."""
         entry_data = self._hass.data.get(DOMAIN, {}).get(self._entry_id)
         if entry_data is not None:
-            entry_data.pop("_sensor_snapshot", None)
+            entry_data.pop(ED_SENSOR_SNAPSHOT, None)
 
 
     def _get_shared_snapshot(self) -> Dict[str, Any]:
@@ -456,7 +457,7 @@ class BaseSunAllocatorSensor(SensorEntity, ABC):
                 "temp_compensation": self._get_temperature_compensation(),
             }
 
-        snapshot = entry_data.get("_sensor_snapshot")
+        snapshot = entry_data.get(ED_SENSOR_SNAPSHOT)
         if snapshot is None:
             snapshot = {
                 "sensor_values": self._get_sensor_values(),
@@ -464,7 +465,7 @@ class BaseSunAllocatorSensor(SensorEntity, ABC):
                 "mppt_config": self._get_mppt_config(),
                 "temp_compensation": self._get_temperature_compensation(),
             }
-            entry_data["_sensor_snapshot"] = snapshot
+            entry_data[ED_SENSOR_SNAPSHOT] = snapshot
         return snapshot
 
 

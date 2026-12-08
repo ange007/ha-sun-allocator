@@ -30,6 +30,11 @@ custom_components/sun_allocator/
 │   ├── solar_optimizer.py         # MPPT / current_max_power
 │   ├── watchdog.py                # Stale-sensor fail-safe
 │   ├── input_health.py            # Repairs-попередження, коли зникає вхідний сенсор
+│   ├── entry_keys.py              # Ключі runtime-словника запису
+│   ├── overrides.py               # Життєвий цикл ручних і таймерних перевизначень
+│   ├── grid_gate.py               # Гейт «потрібна мережа»
+│   ├── device_state.py            # Рішення on/off, min-on/grace/max-on, сесії часу роботи
+│   ├── device_filters.py          # Фільтри розкладу та придатності
 │   ├── services.py                # Хендлери set_relay_mode/power + device index
 │   ├── migrations.py              # ConfigEntryMigrator (версіоновані міграції)
 │   ├── settings.py                # Внутрішні tunables (константи)
@@ -198,6 +203,8 @@ entity / device registry (`find_esphome_mode_select`).
 
 ### `entry_data` (in-memory, `hass.data[DOMAIN][entry_id]`)
 
+Ключі визначені в `core/entry_keys.py`.
+
 | Ключ | Тип | Призначення |
 |---|---|---|
 | `config` | `dict` | Snapshot `config_entry.data`, оновлюється у update_listener |
@@ -205,7 +212,7 @@ entity / device registry (`find_esphome_mode_select`).
 | `device_on_state` | `dict[device_id, bool]` | Last on/off, керує гістерезисом |
 | `device_debounce_state` | `dict[device_id, dict]` | Debounce-таймер на пристрій |
 | `device_on_time_state` | `dict[device_id, dict]` | `last_on_time`, `last_off_time`, `startup_until` |
-| `manual_overrides` | `dict[device_id, dict]` | Sticky ручне перевизначення (`since`, `state`); без TTL — чиститься на добовому rollover, повторному тоглі auto-control або battery-protection force-off |
+| `manual_overrides` | `dict[device_id, dict]` | Належить `core/overrides.py`. Sticky ручне перевизначення (`since`, `state`); без TTL — чиститься на добовому rollover, повторному тоглі auto-control або battery-protection force-off |
 | `command_retries` | `dict[device_id, dict]` | Лічильники retry для нечутливих пристроїв |
 | `device_retry_failed` | `dict[device_id, bool]` | Маркер після перевищення RETRY_MAX_ATTEMPTS |
 | `battery_soc_gate_state` | `dict[device_id, bool]` | Sticky прапор блоку START-гейта для гістерезису SOC |

@@ -30,6 +30,11 @@ custom_components/sun_allocator/
 │   ├── solar_optimizer.py         # MPPT / current_max_power math
 │   ├── watchdog.py                # Stale-sensor fail-safe
 │   ├── input_health.py            # Repairs issue when a configured input sensor disappears
+│   ├── entry_keys.py              # Keys of the per-entry runtime dict
+│   ├── overrides.py               # Manual / timed override lifecycle
+│   ├── grid_gate.py               # Require-grid gate
+│   ├── device_state.py            # On/off decision, min-on/grace/max-on, on-time sessions
+│   ├── device_filters.py          # Schedule and usability filters
 │   ├── services.py                # set_relay_mode / set_relay_power handlers + device index
 │   ├── migrations.py              # ConfigEntryMigrator (versioned data migrations)
 │   ├── settings.py                # Internal tunables (constants)
@@ -199,6 +204,8 @@ once per cycle and passed into the control loop to drive the discharge-side stop
 
 ### `entry_data` (in-memory, `hass.data[DOMAIN][entry_id]`)
 
+Keys are defined in `core/entry_keys.py`.
+
 | Key | Type | Purpose |
 |---|---|---|
 | `config` | `dict` | Snapshot of `config_entry.data`, refreshed on update_listener |
@@ -206,7 +213,7 @@ once per cycle and passed into the control loop to drive the discharge-side stop
 | `device_on_state` | `dict[device_id, bool]` | Last computed on/off, drives hysteresis |
 | `device_debounce_state` | `dict[device_id, dict]` | Debounce timer state per device |
 | `device_on_time_state` | `dict[device_id, dict]` | `last_on_time`, `last_off_time`, `startup_until` |
-| `manual_overrides` | `dict[device_id, dict]` | Sticky manual override (`since`, `state`); no TTL — cleared on daily rollover, auto-control re-toggle, or battery-protection force-off |
+| `manual_overrides` | `dict[device_id, dict]` | Owned by `core/overrides.py`. Sticky manual override (`since`, `state`); no TTL — cleared on daily rollover, auto-control re-toggle, or battery-protection force-off |
 | `command_retries` | `dict[device_id, dict]` | Retry counters for unresponsive devices |
 | `device_retry_failed` | `dict[device_id, bool]` | Marker after RETRY_MAX_ATTEMPTS exceeded |
 | `battery_soc_gate_state` | `dict[device_id, bool]` | Sticky START-gate block flag for SOC hysteresis |

@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 
+from .entry_keys import ED_CONFIG
 from .logger import log_error
 from .entity_control import set_power_for_entity, set_mode_for_entity
 
@@ -25,7 +26,7 @@ def rebuild_device_index(hass: HomeAssistant) -> None:
     for entry_id, entry_data in domain_data.items():
         if not isinstance(entry_data, dict) or entry_id.startswith("_"):
             continue
-        config = entry_data.get("config", {})
+        config = entry_data.get(ED_CONFIG, {})
         for device in config.get(CONF_DEVICES, []) or []:
             dev_id = device.get(CONF_DEVICE_ID)
             if dev_id:
@@ -50,7 +51,7 @@ def _find_config_entry_for_device(hass: HomeAssistant, device_id: str) -> dict |
     entry_data = hass.data.get(DOMAIN, {}).get(entry_id)
     if not isinstance(entry_data, dict):
         return None
-    return entry_data.get("config")
+    return entry_data.get(ED_CONFIG)
 
 
 async def handle_set_relay_mode(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -84,7 +85,7 @@ async def handle_set_relay_mode(hass: HomeAssistant, call: ServiceCall) -> None:
             if entry_id.startswith("_"):  # Skip internal keys
                 continue
 
-            config = entry_data.get("config", {})
+            config = entry_data.get(ED_CONFIG, {})
             devices = config.get(CONF_DEVICES, [])
             for device in devices:
                 entity_id = device.get(CONF_ESPHOME_MODE_SELECT_ENTITY)
@@ -123,7 +124,7 @@ async def handle_set_relay_power(hass: HomeAssistant, call: ServiceCall) -> None
             if entry_id.startswith("_"):  # Skip internal keys
                 continue
 
-            config = entry_data.get("config", {})
+            config = entry_data.get(ED_CONFIG, {})
             devices = config.get(CONF_DEVICES, [])
             for device in devices:
                 entity_id = device.get(CONF_DEVICE_ENTITY)

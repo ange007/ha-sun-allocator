@@ -123,3 +123,19 @@ def test_device_commands_go_through_entity_control():
         "Command devices via turn_on_entity / turn_off_entity / set_power_for_entity:\n"
         + "\n".join(offenders)
     )
+
+
+def test_override_dicts_are_touched_only_through_core_overrides():
+    # entry_data[ED_MANUAL_OVERRIDES] / [ED_GRID_FROZEN_OVERRIDES] are created, frozen,
+    # thawed, expired and cleared by core/overrides.py. Spread over a dozen modules that
+    # lifecycle is how 1.4.0 lost a force-on during a blackout. device_restore.py may hold
+    # the dict only to (de)serialise it; entry_keys.py defines the key names.
+    allowed = {"core/overrides.py", "core/device_restore.py", "core/entry_keys.py"}
+    offenders = _offenders(
+        r"ED_MANUAL_OVERRIDES|ED_GRID_FROZEN_OVERRIDES|[\"']manual_overrides[\"']"
+        r"|[\"']grid_frozen_overrides[\"']",
+        allowed,
+    )
+    assert not offenders, (
+        "Use the functions in core/overrides.py, not the override dicts:\n" + "\n".join(offenders)
+    )

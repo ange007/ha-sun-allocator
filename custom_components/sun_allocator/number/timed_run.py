@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 
+from ..core.overrides import get_override
 from ..const import (
     DOMAIN,
     SIGNAL_POWER_DISTRIBUTION_UPDATED,
@@ -70,7 +71,7 @@ class SunAllocatorDeviceTimedRunNumber(NumberEntity):
         data = self._hass.data.get(DOMAIN, {}).get(self._entry_id)
         if not data:
             return 0.0
-        override = data.get("manual_overrides", {}).get(self._device_id)
+        override = get_override(data, self._device_id)
         if is_timed_override(override):
             return float(override.get("timer_minutes") or 0)
         return 0.0

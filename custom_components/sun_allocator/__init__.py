@@ -25,6 +25,39 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 
+from .core.entry_keys import (
+    ED_CONFIG,
+    ED_DESIRED_MODES,
+    ED_DEVICE_ON_STATE,
+    ED_DEVICE_ON_TIME_STATE,
+    ED_DEVICE_STATUS,
+    ED_EXCESS_SENSOR_ID,
+    ED_GRID_FORCED_OFF,
+    ED_GRID_RESTORE_LOADED,
+    ED_GRID_SETTLE_NEEDED,
+    ED_INITIAL_PASS_TASK,
+    ED_PENDING_EXCESS,
+    ED_PROBE_BATTERY_HEALTHY,
+    ED_PROBE_HEADROOM_W,
+    ED_PROBE_STATE,
+    ED_PROCESS_EXCESS_POWER,
+    ED_PROCESS_LOCK,
+    ED_SKIP_RELOAD,
+    ED_UNAVAILABLE_SINCE,
+    ED_UNSUB_AUTO_CONTROL,
+    ED_UNSUB_GRID_INITIAL,
+    ED_UNSUB_GRID_SETTLE,
+    ED_UNSUB_GRID_TRACKER,
+    ED_UNSUB_HA_START,
+    ED_UNSUB_INPUT_HEALTH,
+    ED_UNSUB_MODE_LISTENER,
+    ED_UNSUB_PROBE_TIMER,
+    ED_UNSUB_RESTORE_LISTENER,
+    ED_UNSUB_UPDATE_LISTENER,
+    ED_UNSUB_WATCHDOG_TIMER,
+    ED_WATCHDOG_ALERTED,
+    ED_WATCHDOG_LAST_SEEN,
+)
 from .core.entity_control import set_mode_for_entity, device_relay, is_entity_on
 from .core.logger import log_info, log_debug, log_warning, log_error
 from .core.settings import LOG_STARTUP_DEVICES
@@ -42,6 +75,7 @@ from .core.services import handle_set_relay_mode, handle_set_relay_power, rebuil
 from .core.migrations import ConfigEntryMigrator
 from .core.mode_select import mode_select_state_listener
 from .core.power_processor import process_excess_power, _read_battery_soc
+from .core.overrides import restore_frozen, restore_manual
 from .core.watchdog import watchdog_check
 from .core import probe
 from .core.timed_run import _trigger_reeval
@@ -196,7 +230,7 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
                 if dev_entity_id and dev_entity_id == entity_id:
                     dev_id = dev.get(CONF_DEVICE_ID)
                     if dev_id:
-                        entry_data.setdefault("unavailable_since", {}).setdefault(
+                        entry_data.setdefault(ED_UNAVAILABLE_SINCE, {}).setdefault(
                             dev_id, new_state.last_changed
                         )
 
@@ -206,7 +240,7 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
             for dev in config_entry.data.get(CONF_DEVICES, []):
                 dev_entity_id, _ = device_relay(dev)
                 if dev_entity_id == entity_id:
-                    entry_data.get("unavailable_since", {}).pop(dev.get(CONF_DEVICE_ID), None)
+                    entry_data.get(ED_UNAVAILABLE_SINCE, {}).pop(dev.get(CONF_DEVICE_ID), None)
             await restore_entity_state(hass, config_entry, entity_id)
 
     relay_entities = set()
@@ -221,7 +255,7 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
 
     all_entities = list(relay_entities | mode_entities)
     if all_entities:
-        entry_data["unsub_restore_listener"] = async_track_state_change_event(
+        entry_data[ED_UNSUB_RESTORE_LISTENER] = async_track_state_change_event(
             hass, all_entities, _entity_state_listener
         )
 
@@ -241,7 +275,7 @@ async def _setup_esphome_mode_tracking(hass, config_entry, entry_data):
             if state and state.state in valid_modes:
                 desired_modes[entity] = state.state
 
-    entry_data["desired_modes"] = desired_modes
+    entry_data[ED_DESIRED_MODES] = desired_modes
 
     # Fallback: load persisted last_mode from Storage
     restore_data = await _load_restore_data(hass, config_entry)
@@ -253,7 +287,7 @@ async def _setup_esphome_mode_tracking(hass, config_entry, entry_data):
                 desired_modes[entity] = persisted
 
     if select_entity_ids:
-        entry_data["unsub_mode_listener"] = async_track_state_change_event(
+        entry_data[ED_UNSUB_MODE_LISTENER] = async_track_state_change_event(
             hass,
             select_entity_ids,
             lambda event: mode_select_state_listener(
@@ -288,9 +322,9 @@ async def _queue_process_excess_power(hass, config_entry, entry_data, excess_pow
       ``_pending_excess`` and return; the active runner will pick it up. Rapid bursts
       thus collapse into a single trailing run on the most recent value.
     """
-    lock = entry_data.setdefault("_process_lock", asyncio.Lock())
+    lock = entry_data.setdefault(ED_PROCESS_LOCK, asyncio.Lock())
     if lock.locked():
-        entry_data["_pending_excess"] = excess_power
+        entry_data[ED_PENDING_EXCESS] = excess_power
         return
 
     next_excess = excess_power
@@ -303,7 +337,7 @@ async def _queue_process_excess_power(hass, config_entry, entry_data, excess_pow
             except Exception as exc:
                 log_error(f"Unexpected error in process_excess_power: {exc}")
         # No await between lock release and this pop → no trigger can interleave here.
-        pending = entry_data.pop("_pending_excess", None)
+        pending = entry_data.pop(ED_PENDING_EXCESS, None)
         if pending is None:
             return
         next_excess = pending
@@ -322,8 +356,8 @@ async def _initial_pass_with_retry(hass, config_entry, entry_data, excess_sensor
         if initial_state and initial_state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             try:
                 excess_power = float(initial_state.state)
-                entry_data["watchdog_last_seen"] = dt_util.utcnow()
-                entry_data["watchdog_alerted"] = False
+                entry_data[ED_WATCHDOG_LAST_SEEN] = dt_util.utcnow()
+                entry_data[ED_WATCHDOG_ALERTED] = False
                 await _queue_process_excess_power(
                     hass, config_entry, entry_data, excess_power
                 )
@@ -419,12 +453,12 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType):
 
     hass.data.setdefault(DOMAIN, {})
     entry_data = {
-        "config": config_entry.data,
-        "unsub_update_listener": None,
-        "unsub_auto_control": None,
-        "unsub_grid_tracker": None,
-        "unsub_grid_settle": None,
-        "unsub_grid_initial": None,
+        ED_CONFIG: config_entry.data,
+        ED_UNSUB_UPDATE_LISTENER: None,
+        ED_UNSUB_AUTO_CONTROL: None,
+        ED_UNSUB_GRID_TRACKER: None,
+        ED_UNSUB_GRID_SETTLE: None,
+        ED_UNSUB_GRID_INITIAL: None,
         # Seeded here (not only in setup_auto_control) because setup_auto_control
         # returns early when no device has auto-control on, yet the control loop
         # writes entry_data[CONF_POWER_ALLOCATION][device_id] unconditionally.
@@ -451,12 +485,12 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType):
     async def _on_ha_started(_):
         await restore_all_devices(hass, config_entry)
         _entry_data = hass.data[DOMAIN][config_entry.entry_id]
-        if not _entry_data.get("unsub_auto_control"):
+        if not _entry_data.get(ED_UNSUB_AUTO_CONTROL):
             log_info("Retrying auto-control setup after HA started (sensor was not ready at initial setup)")
             await setup_auto_control(hass, config_entry)
 
     unsub_ha_start = hass.bus.async_listen_once("homeassistant_started", _on_ha_started)
-    entry_data["unsub_ha_start"] = unsub_ha_start
+    entry_data[ED_UNSUB_HA_START] = unsub_ha_start
 
     # Drop entities for devices that no longer exist (a device removal reloads the
     # entry) before re-creating the current ones.
@@ -492,7 +526,7 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType):
     await _setup_esphome_mode_tracking(hass, config_entry, entry_data)
     await setup_auto_control(hass, config_entry)
 
-    entry_data["unsub_update_listener"] = config_entry.add_update_listener(
+    entry_data[ED_UNSUB_UPDATE_LISTENER] = config_entry.add_update_listener(
         update_listener
     )
 
@@ -506,8 +540,8 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
 
     _call_unsubscribers(
         entry_data,
-        ["unsub_auto_control", "unsub_watchdog_timer", "unsub_probe_timer",
-         "unsub_grid_tracker", "unsub_grid_settle", "unsub_grid_initial"],
+        [ED_UNSUB_AUTO_CONTROL, ED_UNSUB_WATCHDOG_TIMER, ED_UNSUB_PROBE_TIMER,
+         ED_UNSUB_GRID_TRACKER, ED_UNSUB_GRID_SETTLE, ED_UNSUB_GRID_INITIAL],
     )
 
     # require_grid restore state survives a restart: devices the gate cut, and force-ons it
@@ -515,12 +549,12 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
     # require_grid device is vendor-driven) and only once per entry lifetime — this function
     # re-runs (auto-control switched on, HA-started retry) and must not clobber markers the
     # running loop has written since.
-    if not entry_data.get("_grid_restore_loaded"):
-        entry_data["_grid_restore_loaded"] = True
+    if not entry_data.get(ED_GRID_RESTORE_LOADED):
+        entry_data[ED_GRID_RESTORE_LOADED] = True
         forced_off, frozen = await load_grid_restore(hass, config_entry)
         if forced_off or frozen:
-            entry_data.setdefault("grid_forced_off", {}).update(forced_off)
-            entry_data.setdefault("grid_frozen_overrides", {}).update(frozen)
+            entry_data.setdefault(ED_GRID_FORCED_OFF, {}).update(forced_off)
+            restore_frozen(entry_data, frozen)
             log_info(
                 "[require_grid] restored %d cut marker(s) and %d frozen force-on(s) after restart",
                 len(forced_off), len(frozen),
@@ -543,7 +577,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
             await _trigger_reeval(hass, config_entry, entry_data)
 
         def _arm(delay):
-            entry_data["unsub_grid_settle"] = async_call_later(hass, delay, _run_allocator)
+            entry_data[ED_UNSUB_GRID_SETTLE] = async_call_later(hass, delay, _run_allocator)
 
         async def _watch_weak_band(state):
             # Still "gone" for the gate, but at/above the plain threshold: a weak grid the gate
@@ -554,7 +588,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
             in_band = volts is not None and volts >= min_grid_v
             if in_band and not verdict.get("weak_armed"):
                 verdict["weak_armed"] = True
-                _call_unsubscribers(entry_data, ["unsub_grid_settle"])
+                _call_unsubscribers(entry_data, [ED_UNSUB_GRID_SETTLE])
                 await _run_allocator()
                 _arm(GRID_WEAK_RETURN_S + 5)
             elif not in_band:
@@ -575,7 +609,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
                 # blip). But if it stays unreadable the gate fails closed after the grace —
                 # and with auto-control off nothing else would run the loop to apply that.
                 if was is not None:
-                    _call_unsubscribers(entry_data, ["unsub_grid_settle"])
+                    _call_unsubscribers(entry_data, [ED_UNSUB_GRID_SETTLE])
                     _arm(UNAVAILABLE_CLEAR_GRACE_S + 5)
                 verdict["present"] = was
                 return
@@ -586,21 +620,21 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
                 return
             verdict["present"] = new
             verdict["weak_armed"] = False
-            _call_unsubscribers(entry_data, ["unsub_grid_settle"])
+            _call_unsubscribers(entry_data, [ED_UNSUB_GRID_SETTLE])
             await _run_allocator()
             if new is True:
                 # The restore is deliberately delayed (GRID_RESTORE_SETTLE_S, longer after a
                 # sensor-outage cut), and for a vendor-driven install this listener is the
                 # ONLY thing that ever runs the loop — the probe/watchdog timers live past the
                 # early return below. Without this one-shot the device would stay off.
-                _arm(entry_data.get("grid_settle_needed", GRID_RESTORE_SETTLE_S) + 5)
+                _arm(entry_data.get(ED_GRID_SETTLE_NEEDED, GRID_RESTORE_SETTLE_S) + 5)
 
-        entry_data["unsub_grid_tracker"] = async_track_state_change_event(
+        entry_data[ED_UNSUB_GRID_TRACKER] = async_track_state_change_event(
             hass, [grid_sensor], handle_grid_change
         )
         # Evaluate once shortly after setup: a HA restart during a blackout would otherwise
         # leave a require_grid device running on battery until the mains happened to flip.
-        entry_data["unsub_grid_initial"] = async_call_later(hass, 60, _run_allocator)
+        entry_data[ED_UNSUB_GRID_INITIAL] = async_call_later(hass, 60, _run_allocator)
         log_info("Tracking grid sensor for the require_grid gate: %s", grid_sensor)
 
     # Raise a Repairs issue when a configured input sensor disappears. Runs even with
@@ -610,7 +644,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
             hass, config_entry.entry_id, entry_data, config_entry.data, time.time()
         )
 
-    entry_data["unsub_input_health"] = async_track_time_interval(
+    entry_data[ED_UNSUB_INPUT_HEALTH] = async_track_time_interval(
         hass, _input_health_tick, timedelta(seconds=INPUT_HEALTH_CHECK_PERIOD_S)
     )
 
@@ -639,7 +673,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
     grace_state = await load_grace_state(hass, config_entry)
     now_utc = dt_util.utcnow()
     if grace_state:
-        device_on_time_state = entry_data.setdefault("device_on_time_state", {})
+        device_on_time_state = entry_data.setdefault(ED_DEVICE_ON_TIME_STATE, {})
         for device_id, deadline in grace_state.items():
             # dt_util.utcnow() is offset-aware; deadline is also offset-aware (saved
             # via dt_util.now() through power_processor's `now` argument). If a
@@ -656,7 +690,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
     # manual_active/manual_off choice (the daily-rollover clear still applies at runtime).
     manual_overrides = await load_manual_overrides(hass, config_entry)
     if manual_overrides:
-        entry_data["manual_overrides"] = manual_overrides
+        restore_manual(entry_data, manual_overrides)
         log_info("[manual] Restored %d manual override(s) after restart", len(manual_overrides))
 
     # Restore today's accumulated on-time per device so a restart mid-day doesn't reset
@@ -665,32 +699,32 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
     # see _sync_initial_device_states.
     on_time_restored = await load_on_time_state(hass, config_entry)
     if on_time_restored:
-        device_on_time_state = entry_data.setdefault("device_on_time_state", {})
+        device_on_time_state = entry_data.setdefault(ED_DEVICE_ON_TIME_STATE, {})
         for device_id, st in on_time_restored.items():
             device_on_time_state.setdefault(device_id, {}).update(st)
         log_info("[on_time] Restored today's on-time total for %d device(s)", len(on_time_restored))
 
     watchdog_period = timedelta(seconds=60)
-    entry_data["watchdog_last_seen"] = dt_util.utcnow()
-    entry_data["watchdog_alerted"] = False
+    entry_data[ED_WATCHDOG_LAST_SEEN] = dt_util.utcnow()
+    entry_data[ED_WATCHDOG_ALERTED] = False
 
     async def _watchdog_timer_callback(now):
         await watchdog_check(hass, config_entry)
 
-    entry_data["unsub_watchdog_timer"] = async_track_time_interval(
+    entry_data[ED_UNSUB_WATCHDOG_TIMER] = async_track_time_interval(
         hass, _watchdog_timer_callback, watchdog_period
     )
 
-    entry_data["process_excess_power"] = process_excess_power
+    entry_data[ED_PROCESS_EXCESS_POWER] = process_excess_power
 
-    entry_data.setdefault("_process_lock", asyncio.Lock())
+    entry_data.setdefault(ED_PROCESS_LOCK, asyncio.Lock())
 
     async def handle_state_change(event):
         new_state = event.data.get("new_state") if hasattr(event, "data") else None
         if not new_state or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return
-        entry_data["watchdog_last_seen"] = dt_util.utcnow()
-        entry_data["watchdog_alerted"] = False
+        entry_data[ED_WATCHDOG_LAST_SEEN] = dt_util.utcnow()
+        entry_data[ED_WATCHDOG_ALERTED] = False
         try:
             excess_power = float(new_state.state)
         except (ValueError, TypeError) as exc:
@@ -714,8 +748,8 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
     log_info("Tracking excess sensor: %s", excess_sensor_id)
     # Let the watchdog re-derive liveness straight from the sensor's own state (a flat
     # numeric value at night is alive, not stale) instead of only the change-driven timestamp.
-    entry_data["excess_sensor_id"] = excess_sensor_id
-    entry_data["unsub_auto_control"] = async_track_state_change_event(
+    entry_data[ED_EXCESS_SENSOR_ID] = excess_sensor_id
+    entry_data[ED_UNSUB_AUTO_CONTROL] = async_track_state_change_event(
         hass, [excess_sensor_id], handle_state_change
     )
 
@@ -732,10 +766,10 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
         # Respect the watchdog fail-safe: while the excess sensor is stale the
         # watchdog has forced everything OFF. The probe must NOT re-enable devices
         # — release the headroom and stand down until data is fresh again.
-        if entry_data.get("watchdog_alerted"):
-            if entry_data.get("probe_headroom_w"):
-                entry_data["probe_headroom_w"] = 0.0
-            entry_data.pop("probe_state", None)
+        if entry_data.get(ED_WATCHDOG_ALERTED):
+            if entry_data.get(ED_PROBE_HEADROOM_W):
+                entry_data[ED_PROBE_HEADROOM_W] = 0.0
+            entry_data.pop(ED_PROBE_STATE, None)
             return
 
         method = cfg.get(CONF_CALCULATION_METHOD, DEFAULT_CALCULATION_METHOD)
@@ -807,7 +841,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
                 else max(untapped, forecast_untapped)
             )
         has_target = probe.growth_target_present(
-            entry_data.get("device_status", {}).values(), untapped_w=gate_untapped
+            entry_data.get(ED_DEVICE_STATUS, {}).values(), untapped_w=gate_untapped
         )
         # A forecast both guides mppt_probe (sets the target) AND enables probe-style
         # growth in the cautious `mppt` method. The headroom feeds the speculative
@@ -822,7 +856,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
         # this so a device adopted from manual control (or held through an excess dip)
         # is never dropped to be rediscovered — the running load is the measured ceiling.
         floor_w = probe.running_controllable_floor_w(
-            entry_data.get("device_status", {}), entry_data.get("device_on_state", {})
+            entry_data.get(ED_DEVICE_STATUS, {}), entry_data.get(ED_DEVICE_ON_STATE, {})
         )
         new_state = probe.plan_headroom(
             enabled=enabled,
@@ -831,21 +865,21 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
             net_charge_w=net_charge,
             discharge_tolerance_w=assist_w,
             sharing_soc=cfg.get(CONF_BATTERY_SHARING_SOC, 0),
-            state=entry_data.get("probe_state"),
+            state=entry_data.get(ED_PROBE_STATE),
             now_ts=now.timestamp(),
             max_headroom_w=max_headroom,
             target_w=target,
             approach_fraction=PROBE_FORECAST_APPROACH_FRACTION,
             floor_w=floor_w,
         )
-        entry_data["probe_state"] = new_state
-        prev = float(entry_data.get("probe_headroom_w", 0.0) or 0.0)
-        entry_data["probe_headroom_w"] = new_state["headroom_w"]
+        entry_data[ED_PROBE_STATE] = new_state
+        prev = float(entry_data.get(ED_PROBE_HEADROOM_W, 0.0) or 0.0)
+        entry_data[ED_PROBE_HEADROOM_W] = new_state["headroom_w"]
         # Cache battery health for the allocator's race-free floor (see
         # process_excess_power): a manual→auto transition allocates before the next
         # probe tick, so the allocator re-applies the running-load floor itself, but
         # only while the probe is active and the battery is not discharging.
-        entry_data["probe_battery_healthy"] = bool(enabled) and net_charge >= -assist_w
+        entry_data[ED_PROBE_BATTERY_HEALTHY] = bool(enabled) and net_charge >= -assist_w
 
         # Always re-run allocation on this periodic tick — NOT only when the headroom
         # changed. The excess sensor's write-deadband can leave excess stable for a
@@ -872,13 +906,13 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
 
     # Start the probe from a clean slate on every (re)setup so a stale headroom or
     # ceiling from a previous session/method can't inflate the first allocation.
-    entry_data["probe_headroom_w"] = 0.0
-    entry_data.pop("probe_state", None)
-    entry_data["unsub_probe_timer"] = async_track_time_interval(
+    entry_data[ED_PROBE_HEADROOM_W] = 0.0
+    entry_data.pop(ED_PROBE_STATE, None)
+    entry_data[ED_UNSUB_PROBE_TIMER] = async_track_time_interval(
         hass, _probe_timer_callback, timedelta(seconds=PROBE_DWELL_S)
     )
 
-    entry_data["initial_pass_task"] = hass.async_create_task(
+    entry_data[ED_INITIAL_PASS_TASK] = hass.async_create_task(
         _initial_pass_with_retry(hass, config_entry, entry_data, excess_sensor_id)
     )
 
@@ -891,9 +925,9 @@ async def update_listener(hass: HomeAssistant, config_entry: ConfigType):
     # Keep cached config in sync with the latest entry data so the device index
     # rebuild and switch-sync paths see the new values without a reload.
     if isinstance(entry_data, dict):
-        entry_data["config"] = config_entry.data
+        entry_data[ED_CONFIG] = config_entry.data
     rebuild_device_index(hass)
-    if entry_data.pop("_skip_reload", False):
+    if entry_data.pop(ED_SKIP_RELOAD, False):
         log_debug("--- UPDATE LISTENER ---: skipping reload (switch sync)")
         return
     log_debug("--- UPDATE LISTENER ---: Entry updated. Data: %s", config_entry.data)
@@ -911,23 +945,23 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigType):
     _call_unsubscribers(
         entry_data,
         [
-            "unsub_update_listener",
-            "unsub_auto_control",
-            "unsub_mode_listener",
-            "unsub_watchdog_timer",
-            "unsub_probe_timer",
-            "unsub_grid_tracker",
-            "unsub_grid_settle",
-            "unsub_grid_initial",
-            "unsub_input_health",
-            "unsub_restore_listener",
-            "unsub_ha_start",
+            ED_UNSUB_UPDATE_LISTENER,
+            ED_UNSUB_AUTO_CONTROL,
+            ED_UNSUB_MODE_LISTENER,
+            ED_UNSUB_WATCHDOG_TIMER,
+            ED_UNSUB_PROBE_TIMER,
+            ED_UNSUB_GRID_TRACKER,
+            ED_UNSUB_GRID_SETTLE,
+            ED_UNSUB_GRID_INITIAL,
+            ED_UNSUB_INPUT_HEALTH,
+            ED_UNSUB_RESTORE_LISTENER,
+            ED_UNSUB_HA_START,
         ],
     )
-    if entry_data.get("initial_pass_task"):
-        entry_data["initial_pass_task"].cancel()
+    if entry_data.get(ED_INITIAL_PASS_TASK):
+        entry_data[ED_INITIAL_PASS_TASK].cancel()
         try:
-            await entry_data["initial_pass_task"]
+            await entry_data[ED_INITIAL_PASS_TASK]
         except asyncio.CancelledError:
             pass
 

@@ -7,6 +7,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.const import UnitOfPower
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 
+from ...core.entry_keys import ED_CONFIG, ED_DEVICE_STATUS, ED_GRID_BLOCKED
 from ...const import (
     DOMAIN,
     CONF_POWER_DISTRIBUTION,
@@ -45,7 +46,7 @@ class SunAllocatorDevicePowerSensor(BaseSunAllocatorDeviceSensor):
             return
 
         pd_data = data.get(CONF_POWER_DISTRIBUTION, {})
-        device_status = data.get("device_status", {})
+        device_status = data.get(ED_DEVICE_STATUS, {})
 
         allocated_power = float(
             (pd_data.get("allocation", {}) or {}).get(self._device_id, 0.0)
@@ -53,7 +54,7 @@ class SunAllocatorDevicePowerSensor(BaseSunAllocatorDeviceSensor):
         self._attr_native_value = round(allocated_power, 1)
 
         auto_control_on = is_device_auto_control_enabled(
-            data.get("config", {}), self._device_id
+            data.get(ED_CONFIG, {}), self._device_id
         )
         st = device_status.get(self._device_id, {}) or {}
 
@@ -67,7 +68,7 @@ class SunAllocatorDevicePowerSensor(BaseSunAllocatorDeviceSensor):
             "last_off_time": st.get("last_off_time"),
             "status": build_device_status(
                 self._device_id, device_status, allocated_power, auto_control_on,
-                data.get("grid_blocked", {}),
+                data.get(ED_GRID_BLOCKED, {}),
             ),
         }
         self.async_write_ha_state()

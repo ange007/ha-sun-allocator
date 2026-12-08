@@ -6,6 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.const import UnitOfPower
 import homeassistant.util.dt as dt_util
 
+from ...core.entry_keys import ED_PROBE_HEADROOM_W, ED_WATCHDOG_ALERTED, ED_WATCHDOG_LAST_SEEN
 from .base import BaseSunAllocatorSensor
 from ...core.logger import journal_event, log_error, log_info
 from ...core.solar_optimizer import calculate_current_max_power
@@ -367,7 +368,7 @@ class SunAllocatorExcessSensor(BaseSunAllocatorSensor):
             if entry is not None:
                 self._update_attributes(
                     probe_headroom_w=round(
-                        float(entry.get("probe_headroom_w", 0.0) or 0.0), 1
+                        float(entry.get(ED_PROBE_HEADROOM_W, 0.0) or 0.0), 1
                     ),
                 )
 
@@ -393,9 +394,9 @@ class SunAllocatorExcessSensor(BaseSunAllocatorSensor):
         ):
             try:
                 entry_data = self.hass.data[DOMAIN][self._entry_id]
-                entry_data["watchdog_last_seen"] = dt_util.utcnow()
-                if entry_data.get("watchdog_alerted"):
-                    entry_data["watchdog_alerted"] = False
+                entry_data[ED_WATCHDOG_LAST_SEEN] = dt_util.utcnow()
+                if entry_data.get(ED_WATCHDOG_ALERTED):
+                    entry_data[ED_WATCHDOG_ALERTED] = False
                     log_info(
                         "SunAllocator watchdog: data fresh again; normal operation resumed"
                     )

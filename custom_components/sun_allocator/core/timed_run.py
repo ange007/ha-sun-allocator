@@ -11,13 +11,20 @@ release semantics); see ``_control_one_device`` in ``power_processor.py``.
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 import homeassistant.util.dt as dt_util
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNKNOWN, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 
+from .entry_keys import ED_DEVICE_ON_STATE, ED_LAST_CONTROLLED_AT
+from .overrides import (  # noqa: F401 - re-exported: callers/tests import them from here
+    is_expired,
+    is_timed_override,
+    timed_run_remaining_min,
+    set_timed_run,
+    get_override_creating,
+    pop_override,
+)
 from .logger import log_debug, log_info
 from .entity_control import turn_on_entity, device_relay
 
@@ -27,26 +34,6 @@ from ..const import (
     CONF_DEVICE_NAME,
     CONF_POWER_DISTRIBUTION,
 )
-
-
-def is_timed_override(override) -> bool:
-    """True when a manual override carries a timed-run deadline."""
-    return bool(override) and override.get("until") is not None
-
-
-def is_expired(override, now) -> bool:
-    """True when a timed override's deadline has passed (→ release to auto)."""
-    return is_timed_override(override) and now >= override["until"]
-
-
-def timed_run_remaining_min(override, now) -> int:
-    """Whole minutes left on an active timed run (ceil), else 0."""
-    if not is_timed_override(override):
-        return 0
-    remaining = (override["until"] - now).total_seconds()
-    if remaining <= 0:
-        return 0
-    return int(-(-remaining // 60))  # ceil division
 
 
 async def _trigger_reeval(hass: HomeAssistant, config_entry: ConfigEntry, entry_data: dict) -> None:
@@ -88,21 +75,15 @@ async def start_timed_run(
         return False
 
     now = dt_util.now()
-    entry_data.setdefault("manual_overrides", {})[device_id] = {
-        "since": now,
-        "state": True,
-        "until": now + timedelta(minutes=int(minutes)),
-        "ignore_battery": True,
-        "timer_minutes": int(minutes),
-    }
+    set_timed_run(entry_data, device_id, now, minutes)
     # Align device_on_state so the entity's resulting ON is NOT misread as a user
     # toggle by _detect_external_change. Stamp (not clear) last_controlled_at — while
     # a slow-to-confirm relay (cloud/Tuya lag) hasn't caught up, this reads as "still
     # catching up to our own command", not a user toggle; clearing it instead let a
     # stale "off" reading immediately clobber the timed fields (until/ignore_battery),
     # cutting the run short well before its deadline.
-    entry_data.setdefault("device_on_state", {})[device_id] = True
-    entry_data.setdefault("last_controlled_at", {})[device_id] = now
+    entry_data.setdefault(ED_DEVICE_ON_STATE, {})[device_id] = True
+    entry_data.setdefault(ED_LAST_CONTROLLED_AT, {})[device_id] = now
 
     await turn_on_entity(hass, relay_entity, hvac_mode, device.get(CONF_DEVICE_NAME, ""))
     log_info("[timed] %s: run armed for %d min (battery+schedule bypassed)", device_id, int(minutes))
@@ -119,10 +100,9 @@ async def cancel_timed_run(hass: HomeAssistant, config_entry: ConfigEntry, devic
     entry_data = hass.data.get(DOMAIN, {}).get(config_entry.entry_id)
     if entry_data is None or not device_id:
         return
-    overrides = entry_data.setdefault("manual_overrides", {})
-    override = overrides.get(device_id)
+    override = get_override_creating(entry_data, device_id)
     if not is_timed_override(override):
         return
-    overrides.pop(device_id, None)
+    pop_override(entry_data, device_id)
     log_info("[timed] %s: timer cancelled → released to auto", device_id)
     await _trigger_reeval(hass, config_entry, entry_data)

@@ -9,6 +9,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.const import PERCENTAGE
 
+from ...core.entry_keys import ED_DEVICE_STATUS
 from ...const import (
     DOMAIN,
     SIGNAL_POWER_DISTRIBUTION_UPDATED,
@@ -46,7 +47,7 @@ class SunAllocatorDevicePowerPercentSensor(SensorEntity):
         if not data:
             return
 
-        device_status = data.get("device_status", {})
+        device_status = data.get(ED_DEVICE_STATUS, {})
         st = device_status.get(self._device_id, {}) or {}
         self._attr_native_value = round(float(st.get("percent_actual") or 0.0), 1)
         self.async_write_ha_state()

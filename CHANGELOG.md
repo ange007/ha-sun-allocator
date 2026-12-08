@@ -8,6 +8,14 @@ is approximate. This project tracks its version in
 `custom_components/sun_allocator/manifest.json` (used by HACS) and, from
 `1.1.0` onward, in matching `vX.Y.Z` git release tags.
 
+## [Unreleased]
+
+### Changed
+
+- Internal: manual/timed override handling moved into one module (`core/overrides.py`); no behaviour change.
+- Internal: `core/power_processor.py` split into `grid_gate.py`, `device_state.py` and `device_filters.py`; no behaviour change.
+- Internal: `entry_data` keys are now constants in `core/entry_keys.py`; no behaviour change.
+
 ## [1.4.0] — 2026-12-08
 
 ### Added

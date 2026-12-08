@@ -34,6 +34,8 @@ from custom_components.sun_allocator.const import (
     GRID_RESTORE_SETTLE_S,
 )
 from custom_components.sun_allocator.core import power_processor as pp
+from custom_components.sun_allocator.core import device_state as ds
+from custom_components.sun_allocator.core import grid_gate as gg
 from custom_components.sun_allocator.sensor.utils import (
     build_device_status,
     build_device_reason,
@@ -195,7 +197,7 @@ async def test_no_grid_forces_off_a_require_grid_device(monkeypatch):
     turn_off = AsyncMock()
     monkeypatch.setattr(pp, "turn_off_entity", turn_off)
     monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
-    monkeypatch.setattr(pp, "persist_grace_state", MagicMock())
+    monkeypatch.setattr(ds, "persist_grace_state", MagicMock())
     device = _device(**{CONF_DEVICE_REQUIRE_GRID: True})
     entry_data = _entry_data()
 
@@ -216,7 +218,7 @@ async def test_no_grid_beats_a_manual_forced_on(monkeypatch):
     turn_off = AsyncMock()
     monkeypatch.setattr(pp, "turn_off_entity", turn_off)
     monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
-    monkeypatch.setattr(pp, "persist_grace_state", MagicMock())
+    monkeypatch.setattr(ds, "persist_grace_state", MagicMock())
     device = _device(**{CONF_DEVICE_REQUIRE_GRID: True})
     entry_data = _entry_data(manual={"d1": {
         "since": NOW, "state": True,
@@ -237,7 +239,7 @@ async def test_device_without_require_grid_is_unaffected(monkeypatch):
     turn_off = AsyncMock()
     monkeypatch.setattr(pp, "turn_off_entity", turn_off)
     monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
-    monkeypatch.setattr(pp, "persist_grace_state", MagicMock())
+    monkeypatch.setattr(ds, "persist_grace_state", MagicMock())
     device = _device()  # require_grid absent → defaults to False
     entry_data = _entry_data(manual={"d1": {"since": NOW, "state": True}})
 
@@ -255,7 +257,7 @@ async def test_no_grid_does_not_recommand_an_already_off_device(monkeypatch):
     turn_off = AsyncMock()
     monkeypatch.setattr(pp, "turn_off_entity", turn_off)
     monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
-    monkeypatch.setattr(pp, "persist_grace_state", MagicMock())
+    monkeypatch.setattr(ds, "persist_grace_state", MagicMock())
     device = _device(**{CONF_DEVICE_REQUIRE_GRID: True})
     entry_data = _entry_data()
     entry_data["device_on_state"]["d1"] = False
@@ -302,7 +304,7 @@ async def test_sweep_cuts_vendor_driven_device_without_grid(monkeypatch):
     """auto-control OFF + require_grid ON: the integration does not manage the device, but
     it MUST still cut it in a blackout (the in-loop gate never sees this device)."""
     turn_off = AsyncMock()
-    monkeypatch.setattr(pp, "turn_off_entity", turn_off)
+    monkeypatch.setattr(gg, "turn_off_entity", turn_off)
 
     await _sweep(_sweep_hass("on"), [_sweep_dev()], (False, "No grid"))
 
@@ -312,7 +314,7 @@ async def test_sweep_cuts_vendor_driven_device_without_grid(monkeypatch):
 @pytest.mark.asyncio
 async def test_sweep_noop_when_grid_present(monkeypatch):
     turn_off = AsyncMock()
-    monkeypatch.setattr(pp, "turn_off_entity", turn_off)
+    monkeypatch.setattr(gg, "turn_off_entity", turn_off)
     await _sweep(_sweep_hass("on"), [_sweep_dev()], (True, ""))
     turn_off.assert_not_awaited()
 
@@ -321,7 +323,7 @@ async def test_sweep_noop_when_grid_present(monkeypatch):
 async def test_sweep_skips_auto_controlled_device(monkeypatch):
     """Auto-control-enabled devices are the in-loop gate's job — don't command twice."""
     turn_off = AsyncMock()
-    monkeypatch.setattr(pp, "turn_off_entity", turn_off)
+    monkeypatch.setattr(gg, "turn_off_entity", turn_off)
     dev = _sweep_dev(**{"auto_control_enabled": True})
     await _sweep(_sweep_hass("on"), [dev], (False, "No grid"))
     turn_off.assert_not_awaited()
@@ -330,7 +332,7 @@ async def test_sweep_skips_auto_controlled_device(monkeypatch):
 @pytest.mark.asyncio
 async def test_sweep_skips_device_that_did_not_opt_in(monkeypatch):
     turn_off = AsyncMock()
-    monkeypatch.setattr(pp, "turn_off_entity", turn_off)
+    monkeypatch.setattr(gg, "turn_off_entity", turn_off)
     dev = _sweep_dev(**{CONF_DEVICE_REQUIRE_GRID: False})
     await _sweep(_sweep_hass("on"), [dev], (False, "No grid"))
     turn_off.assert_not_awaited()
@@ -340,7 +342,7 @@ async def test_sweep_skips_device_that_did_not_opt_in(monkeypatch):
 async def test_sweep_leaves_entry_data_untouched_when_nobody_opted_in(monkeypatch):
     """Installs that never enable require_grid must not grow any of its bookkeeping —
     the feature has to be inert, not merely harmless."""
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data: dict = {}
     dev = _sweep_dev(**{CONF_DEVICE_REQUIRE_GRID: False})
 
@@ -354,7 +356,7 @@ async def test_sweep_leaves_entry_data_untouched_when_nobody_opted_in(monkeypatc
 async def test_sweep_is_idempotent_when_already_off(monkeypatch):
     """Only an entity actually reading ON is switched off — no per-cycle command spam."""
     turn_off = AsyncMock()
-    monkeypatch.setattr(pp, "turn_off_entity", turn_off)
+    monkeypatch.setattr(gg, "turn_off_entity", turn_off)
     await _sweep(_sweep_hass("off"), [_sweep_dev()], (False, "No grid"))
     turn_off.assert_not_awaited()
 
@@ -362,7 +364,7 @@ async def test_sweep_is_idempotent_when_already_off(monkeypatch):
 @pytest.mark.asyncio
 async def test_sweep_skips_unavailable_entity(monkeypatch):
     turn_off = AsyncMock()
-    monkeypatch.setattr(pp, "turn_off_entity", turn_off)
+    monkeypatch.setattr(gg, "turn_off_entity", turn_off)
     await _sweep(_sweep_hass("unavailable"), [_sweep_dev()], (False, "No grid"))
     turn_off.assert_not_awaited()
 
@@ -370,7 +372,7 @@ async def test_sweep_skips_unavailable_entity(monkeypatch):
 @pytest.mark.asyncio
 async def test_sweep_marks_the_device_it_cut(monkeypatch):
     """The marker is what makes the restore symmetric — we only ever undo our OWN cut."""
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = {}
     await _sweep(_sweep_hass("on"), [_sweep_dev()], (False, "No grid (12 V < 200 V)"),
                  entry_data=entry_data)
@@ -391,8 +393,8 @@ def _cut_entry_data(at=NOW, reason="No grid"):
 @pytest.mark.asyncio
 async def test_restore_switches_the_device_back_on_after_settle(monkeypatch):
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = _cut_entry_data()
     later = NOW + timedelta(seconds=GRID_RESTORE_SETTLE_S + 1)
     entry_data["grid_ok_since"] = NOW
@@ -409,8 +411,8 @@ async def test_restore_waits_out_the_settle_window(monkeypatch):
     """Mains rarely come back on one clean edge. Restoring on the first good reading would
     flap a heavy relay, so nothing happens until the grid has held for the full window."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = _cut_entry_data()
 
     await _sweep(_sweep_hass("off"), [_sweep_dev()], (True, ""), entry_data=entry_data,
@@ -444,8 +446,8 @@ async def test_restore_happens_even_when_the_outage_crosses_the_day_boundary(mon
     own cut is always right for the device it was cut from: a thermostat goes back into its
     own program, and a stale MANUAL intent is retired by the manual path's own rollover."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     cut = datetime(2026, 10, 21, 5, 48, tzinfo=timezone.utc)
     entry_data = _cut_entry_data(at=cut)
     back = datetime(2026, 10, 21, 18, 59, tzinfo=timezone.utc)
@@ -462,8 +464,8 @@ async def test_restore_happens_even_when_the_outage_crosses_the_day_boundary(mon
 async def test_restore_skipped_when_someone_already_turned_it_on(monkeypatch):
     """The vendor app or the user got there first — our cut is void, hands off."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = _cut_entry_data()
     entry_data["grid_ok_since"] = NOW
 
@@ -479,8 +481,8 @@ async def test_no_restore_without_a_marker(monkeypatch):
     """A device that is merely off — nobody cut it — is never touched. This is the line
     between undoing our own action and taking over control of an opted-out device."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = {"grid_ok_since": NOW}
 
     await _sweep(_sweep_hass("off"), [_sweep_dev()], (True, ""), entry_data=entry_data,
@@ -497,7 +499,7 @@ async def test_gate_freezes_the_manual_override_instead_of_dropping_it(monkeypat
     auto instead of the state they chose."""
     monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
     monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
-    monkeypatch.setattr(pp, "persist_grace_state", MagicMock())
+    monkeypatch.setattr(ds, "persist_grace_state", MagicMock())
     override = {"since": NOW, "state": True, "until": NOW + timedelta(minutes=60),
                 "ignore_battery": True, "timer_minutes": 60}
     entry_data = _entry_data(manual={"d1": override})
@@ -610,8 +612,8 @@ async def test_sweep_clears_the_block_flag_as_soon_as_the_grid_is_back(monkeypat
     """The live block flag must NOT wait out the settle window — the gate has stopped
     objecting, so the UI should say so immediately even though the restore is still pending.
     """
-    monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = _cut_entry_data()
     entry_data["grid_blocked"] = {"d1": "No grid"}
 
@@ -647,8 +649,8 @@ async def test_restore_brings_a_thermostat_back_in_the_mode_it_was_cut_from(monk
     — the program never ran again and the floor sat at a fixed 32 °C for nine days.
     Undoing our cut must leave the device exactly as the user had it."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data: dict = {}
 
     await _sweep(_sweep_hass("auto"), [_climate_dev()], (False, "No grid"), entry_data=entry_data)
@@ -665,8 +667,8 @@ async def test_restore_falls_back_to_the_configured_mode_without_a_recorded_one(
     """A marker without a recorded mode (e.g. written by an older build) uses the mode the
     user picked in the device form rather than letting auto-detection guess."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data = _cut_entry_data()
     entry_data["grid_ok_since"] = NOW
 
@@ -680,8 +682,8 @@ async def test_restore_falls_back_to_the_configured_mode_without_a_recorded_one(
 async def test_switch_restore_is_unchanged(monkeypatch):
     """Plain switches have no mode — still a bare turn_on."""
     turn_on = AsyncMock()
-    monkeypatch.setattr(pp, "turn_on_entity", turn_on)
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", turn_on)
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
     entry_data: dict = {}
 
     await _sweep(_sweep_hass("on"), [_sweep_dev()], (False, "No grid"), entry_data=entry_data)
@@ -743,8 +745,8 @@ def test_held_blackout_verdict_still_expires_into_sensor_unavailable():
 @pytest.mark.asyncio
 async def test_sensor_blip_mid_blackout_does_not_clear_the_no_grid_status(monkeypatch):
     """End to end through the sweep: the status must stay no_grid through the blip."""
-    monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
-    monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_off_entity", AsyncMock())
+    monkeypatch.setattr(gg, "turn_on_entity", AsyncMock())
     cfg = {CONF_GRID_VOLTAGE_SENSOR: "sensor.grid_v", CONF_GRID_MIN_VOLTAGE: 200}
     entry_data: dict = {}
 
@@ -765,7 +767,7 @@ async def test_sensor_blip_mid_blackout_does_not_clear_the_no_grid_status(monkey
 @pytest.mark.asyncio
 async def test_markers_are_persisted_only_when_they_change(monkeypatch):
     persist = AsyncMock()
-    monkeypatch.setattr(pp, "persist_grid_restore", persist)
+    monkeypatch.setattr(gg, "persist_grid_restore", persist)
     hass = MagicMock()
     hass.async_create_task = lambda coro: coro  # hand the coroutine back so we can await it
     entry_data = _cut_entry_data()

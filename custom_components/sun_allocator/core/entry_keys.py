@@ -1,0 +1,65 @@
+"""Keys of the per-config-entry runtime dict hass.data[DOMAIN][entry_id]. Use these instead of string literals so a typo cannot silently create a new key."""
+
+# Per-device state (dicts keyed by device_id).
+ED_MANUAL_OVERRIDES = "manual_overrides"
+ED_DEVICE_STATUS = "device_status"
+ED_DEVICE_ON_STATE = "device_on_state"
+ED_DEVICE_ON_TIME_STATE = "device_on_time_state"
+ED_DEVICE_DEBOUNCE_STATE = "device_debounce_state"
+ED_DEVICE_FILTER_REASONS = "device_filter_reasons"
+ED_LAST_CONTROLLED_AT = "last_controlled_at"
+ED_COMMAND_RETRIES = "command_retries"
+ED_UNAVAILABLE_SINCE = "unavailable_since"
+ED_AUTO_CONTROL_SWITCHES = "auto_control_switches"
+ED_BATTERY_SOC_GATE_STATE = "battery_soc_gate_state"
+ED_BATTERY_STOP_GATE_STATE = "battery_stop_gate_state"
+
+# Grid gate.
+ED_GRID_BLOCKED = "grid_blocked"
+ED_GRID_FORCED_OFF = "grid_forced_off"
+ED_GRID_FROZEN_OVERRIDES = "grid_frozen_overrides"
+ED_GRID_UNKNOWN_SINCE = "grid_unknown_since"
+ED_GRID_WEAK_SINCE = "grid_weak_since"
+ED_GRID_OK_SINCE = "grid_ok_since"
+ED_GRID_LAST_VERDICT = "grid_last_verdict"
+ED_GRID_SETTLE_NEEDED = "grid_settle_needed"
+
+# Probe (headroom probing of the inverter).
+ED_PROBE_STATE = "probe_state"
+ED_PROBE_HEADROOM_W = "probe_headroom_w"
+ED_PROBE_BATTERY_HEALTHY = "probe_battery_healthy"
+
+# Watchdog (excess sensor liveness).
+ED_WATCHDOG_LAST_SEEN = "watchdog_last_seen"
+ED_WATCHDOG_ALERTED = "watchdog_alerted"
+
+# Timers, tasks and unsubscribe callbacks, released on unload.
+ED_INITIAL_PASS_TASK = "initial_pass_task"
+ED_UNSUB_AUTO_CONTROL = "unsub_auto_control"
+ED_UNSUB_WATCHDOG_TIMER = "unsub_watchdog_timer"
+ED_UNSUB_UPDATE_LISTENER = "unsub_update_listener"
+ED_UNSUB_RESTORE_LISTENER = "unsub_restore_listener"
+ED_UNSUB_PROBE_TIMER = "unsub_probe_timer"
+ED_UNSUB_MODE_LISTENER = "unsub_mode_listener"
+ED_UNSUB_INPUT_HEALTH = "unsub_input_health"
+ED_UNSUB_HA_START = "unsub_ha_start"
+ED_UNSUB_GRID_TRACKER = "unsub_grid_tracker"
+ED_UNSUB_GRID_SETTLE = "unsub_grid_settle"
+ED_UNSUB_GRID_INITIAL = "unsub_grid_initial"
+
+# Entry-level values, callables and internal flags.
+ED_CONFIG = "config"
+ED_EXCESS_SENSOR_ID = "excess_sensor_id"
+ED_PROCESS_EXCESS_POWER = "process_excess_power"
+ED_DESIRED_MODES = "desired_modes"
+ED_SENSOR_SNAPSHOT = "_sensor_snapshot"
+ED_INPUT_HEALTH = "_input_health"
+ED_SKIP_RELOAD = "_skip_reload"
+ED_PROCESS_LOCK = "_process_lock"
+ED_PENDING_EXCESS = "_pending_excess"
+ED_ON_TIME_PERSISTED = "_on_time_persisted"
+ED_MANUAL_PERSISTED = "_manual_persisted"
+ED_GRID_RESTORE_PERSISTED = "_grid_restore_persisted"
+ED_GRID_RESTORE_LOADED = "_grid_restore_loaded"
+ED_EXTERNAL_OFF_LOGGED = "_external_off_logged"
+ED_DEVICE_ON_STATE_INITIALIZED = "_device_on_state_initialized"

@@ -13,6 +13,7 @@ from homeassistant.helpers import (
     device_registry as dr,
 )
 
+from ..core.entry_keys import ED_AUTO_CONTROL_SWITCHES
 from .utils import redisplay_defaults
 from ..core.logger import log_debug, log_info, log_error, audit_action, log_exception
 from ..utils import clean_entity_id_and_mode
@@ -483,7 +484,7 @@ class DeviceConfigMixin:
         entry_data = self._get_entry_data()
         if not device_id or entry_data is None:
             return
-        switch = entry_data.get("auto_control_switches", {}).get(device_id)
+        switch = entry_data.get(ED_AUTO_CONTROL_SWITCHES, {}).get(device_id)
         if switch:
             switch.sync_state(bool(self._device_config.get(CONF_AUTO_CONTROL_ENABLED, False)))
 
@@ -611,7 +612,7 @@ class DeviceConfigMixin:
         if device_id:
             entry_data = self._get_entry_data()
             if entry_data is not None:
-                switch = entry_data.get("auto_control_switches", {}).get(device_id)
+                switch = entry_data.get(ED_AUTO_CONTROL_SWITCHES, {}).get(device_id)
                 if switch is not None:
                     display_defaults[CONF_AUTO_CONTROL_ENABLED] = bool(switch.is_on)
 

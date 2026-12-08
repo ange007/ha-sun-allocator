@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Tuple
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers import issue_registry as ir
 
+from .entry_keys import ED_INPUT_HEALTH
 from ..const import (
     DOMAIN,
     CONF_MPPT_INPUTS,
@@ -117,7 +118,7 @@ def check_inputs(
         # Simulation replaces the readings; a missing real sensor is expected there.
         return {}
 
-    tracker: Dict[str, Dict[str, Any]] = entry_data.setdefault("_input_health", {})
+    tracker: Dict[str, Dict[str, Any]] = entry_data.setdefault(ED_INPUT_HEALTH, {})
     inputs = configured_inputs(config)
     configured = {entity_id for _, entity_id in inputs}
     flagged: Dict[str, Tuple[str, str]] = {}

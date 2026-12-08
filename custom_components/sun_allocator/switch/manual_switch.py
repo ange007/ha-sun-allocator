@@ -25,7 +25,13 @@ from homeassistant.core import callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 
+from ..core.entry_keys import (
+    ED_DEVICE_ON_STATE,
+    ED_DEVICE_ON_TIME_STATE,
+    ED_LAST_CONTROLLED_AT,
+)
 from ..const import DOMAIN, CONF_DEVICE_ID, CONF_DEVICE_NAME
+from ..core.overrides import get_override_creating, pop_override, set_manual
 from ..core.entity_control import (
     turn_on_entity,
     turn_off_entity,
@@ -103,16 +109,13 @@ class SunAllocatorDeviceManualSwitch(SwitchEntity):
         if st is None or st.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return
         now = dt_util.now()
-        entry_data.setdefault("manual_overrides", {})[self._device_id] = {
-            "since": now,
-            "state": on,
-        }
-        entry_data.setdefault("device_on_state", {})[self._device_id] = on
+        set_manual(entry_data, self._device_id, on, now)
+        entry_data.setdefault(ED_DEVICE_ON_STATE, {})[self._device_id] = on
         # We are the ones commanding the relay — stamp (not clear) last_controlled_at so
         # a slow-to-confirm entity (cloud/Tuya lag) is read as "still catching up to our
         # own command" rather than a user toggle, which would otherwise immediately
         # clobber this override with a stale actual-state reading (race condition).
-        entry_data.setdefault("last_controlled_at", {})[self._device_id] = now
+        entry_data.setdefault(ED_LAST_CONTROLLED_AT, {})[self._device_id] = now
         if not on:
             self._close_on_time_session(entry_data, now)
 
@@ -128,7 +131,7 @@ class SunAllocatorDeviceManualSwitch(SwitchEntity):
         entry = self._hass.config_entries.async_get_entry(self._entry_id)
         reset_time = (entry.data if entry else {}).get(
             CONF_DAILY_RESET_TIME, DEFAULT_DAILY_RESET_TIME)
-        on_time_state = entry_data.setdefault("device_on_time_state", {})
+        on_time_state = entry_data.setdefault(ED_DEVICE_ON_TIME_STATE, {})
         _close_on_time_session(on_time_state, self._device_id, now, reset_time)
 
     def _release_override_or_force_off(self) -> None:
@@ -138,13 +141,12 @@ class SunAllocatorDeviceManualSwitch(SwitchEntity):
         entry_data = self._hass.data.get(DOMAIN, {}).get(self._entry_id)
         if entry_data is None or not self._device_id:
             return
-        overrides = entry_data.setdefault("manual_overrides", {})
-        existing = overrides.get(self._device_id)
+        existing = get_override_creating(entry_data, self._device_id)
         if existing and existing.get("state"):
             now = dt_util.now()
-            overrides.pop(self._device_id, None)
-            entry_data.setdefault("device_on_state", {})[self._device_id] = False
-            entry_data.setdefault("last_controlled_at", {})[self._device_id] = now
+            pop_override(entry_data, self._device_id)
+            entry_data.setdefault(ED_DEVICE_ON_STATE, {})[self._device_id] = False
+            entry_data.setdefault(ED_LAST_CONTROLLED_AT, {})[self._device_id] = now
             self._close_on_time_session(entry_data, now)
             return
         self._register_manual_override(False)

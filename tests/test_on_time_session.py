@@ -29,6 +29,7 @@ from custom_components.sun_allocator.const import (
     KEY_STARTUP_GRACE_PERIOD,
 )
 from custom_components.sun_allocator.core import power_processor as pp
+from custom_components.sun_allocator.core import device_state as ds
 
 NOW = datetime(2026, 7, 3, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -101,7 +102,7 @@ def _patch(monkeypatch):
     monkeypatch.setattr(pp, "turn_on_entity", AsyncMock())
     monkeypatch.setattr(pp, "turn_off_entity", AsyncMock())
     grace = MagicMock()
-    monkeypatch.setattr(pp, "persist_grace_state", grace)
+    monkeypatch.setattr(ds, "persist_grace_state", grace)
     return grace
 
 

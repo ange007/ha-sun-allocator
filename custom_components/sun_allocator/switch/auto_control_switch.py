@@ -6,6 +6,14 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.helpers.entity import DeviceInfo
 
+from ..core.entry_keys import (
+    ED_AUTO_CONTROL_SWITCHES,
+    ED_COMMAND_RETRIES,
+    ED_DEVICE_ON_STATE,
+    ED_LAST_CONTROLLED_AT,
+    ED_SKIP_RELOAD,
+    ED_UNSUB_AUTO_CONTROL,
+)
 from ..const import (
     DOMAIN,
     CONF_DEVICE_ID,
@@ -14,6 +22,7 @@ from ..const import (
     CONF_DEVICE_TURN_OFF_ON_AUTO_CONTROL_DISABLE,
 )
 from ..core.entity_control import turn_off_entity, device_relay
+from ..core.overrides import clear_device_overrides
 from ..sensor.utils import get_device_info
 
 
@@ -54,12 +63,12 @@ class SunAllocatorDeviceAutoControlSwitch(SwitchEntity):
         await super().async_added_to_hass()
         entry_data = self._entry_data()
         if entry_data is not None:
-            entry_data.setdefault("auto_control_switches", {})[self._device_id] = self
+            entry_data.setdefault(ED_AUTO_CONTROL_SWITCHES, {})[self._device_id] = self
 
     async def async_will_remove_from_hass(self) -> None:
         entry_data = self._entry_data()
         if entry_data is not None:
-            entry_data.get("auto_control_switches", {}).pop(self._device_id, None)
+            entry_data.get(ED_AUTO_CONTROL_SWITCHES, {}).pop(self._device_id, None)
 
     def sync_state(self, is_on: bool) -> None:
         """Sync state from config flow without persisting back to the config entry."""
@@ -81,7 +90,7 @@ class SunAllocatorDeviceAutoControlSwitch(SwitchEntity):
                 break
         if changed:
             entry_data = self._entry_data() or {}
-            entry_data["_skip_reload"] = True
+            entry_data[ED_SKIP_RELOAD] = True
             self._hass.config_entries.async_update_entry(
                 config_entry, data={**config_entry.data, CONF_DEVICES: devices}
             )
@@ -108,8 +117,9 @@ class SunAllocatorDeviceAutoControlSwitch(SwitchEntity):
             # climate thermostat cycling off) would otherwise stick a phantom manual
             # override via _detect_external_change on the first cycle back, leaving the
             # device permanently in `manual_override` and never auto-controlled again.
+            clear_device_overrides(entry_data, self._device_id)
             for key in (
-                "manual_overrides", "device_on_state", "last_controlled_at", "command_retries",
+                ED_DEVICE_ON_STATE, ED_LAST_CONTROLLED_AT, ED_COMMAND_RETRIES,
             ):
                 d = entry_data.get(key)
                 if isinstance(d, dict):
@@ -122,7 +132,7 @@ class SunAllocatorDeviceAutoControlSwitch(SwitchEntity):
         # listener, probe timer, and watchdog timer exist for future cycles.
         entry_data = self._entry_data()
         config_entry = self._hass.config_entries.async_get_entry(self._entry_id)
-        if entry_data and config_entry and not entry_data.get("unsub_auto_control"):
+        if entry_data and config_entry and not entry_data.get(ED_UNSUB_AUTO_CONTROL):
             from .. import setup_auto_control
             await setup_auto_control(self._hass, config_entry)
 

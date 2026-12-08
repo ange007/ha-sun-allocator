@@ -14,6 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.const import UnitOfTime
 
+from ...core.entry_keys import ED_DEVICE_ON_STATE, ED_DEVICE_ON_TIME_STATE
 from ...const import (
     DOMAIN,
     SIGNAL_POWER_DISTRIBUTION_UPDATED,
@@ -60,8 +61,8 @@ class SunAllocatorDeviceRuntimeSensor(SensorEntity):
         entry = self._hass.config_entries.async_get_entry(self._entry_id)
         reset_time = (entry.data if entry else {}).get(
             CONF_DAILY_RESET_TIME, DEFAULT_DAILY_RESET_TIME)
-        on_time_state = data.get("device_on_time_state", {})
-        currently_on = bool(data.get("device_on_state", {}).get(self._device_id))
+        on_time_state = data.get(ED_DEVICE_ON_TIME_STATE, {})
+        currently_on = bool(data.get(ED_DEVICE_ON_STATE, {}).get(self._device_id))
         secs = _daily_on_time_sec(on_time_state, self._device_id, dt_util.now(), currently_on,
                                   reset_time=reset_time)
         self._attr_native_value = round(secs / 60.0, 1)

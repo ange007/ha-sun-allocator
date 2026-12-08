@@ -11,6 +11,12 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.const import UnitOfPower
 from homeassistant.helpers.entity import DeviceInfo
 
+from ...core.entry_keys import (
+    ED_CONFIG,
+    ED_DEVICE_FILTER_REASONS,
+    ED_DEVICE_STATUS,
+    ED_GRID_BLOCKED,
+)
 from ...core.logger import log_debug, journal_event
 from ...core.entity_control import device_relay
 
@@ -84,13 +90,13 @@ class SunAllocatorPowerDistributionSensor(SensorEntity):
         try:
             data = self._hass.data.get(DOMAIN, {}).get(self._entry_id, {})
             pd_data: Dict[str, Any] = data.get(CONF_POWER_DISTRIBUTION, {}) or {}
-            device_status: Dict[str, Any] = data.get("device_status", {}) or {}
+            device_status: Dict[str, Any] = data.get(ED_DEVICE_STATUS, {}) or {}
             allocation: Dict[str, float] = pd_data.get("allocation", {}) or {}
 
-            config = data.get("config", {})
+            config = data.get(ED_CONFIG, {})
             all_devices = config.get(CONF_DEVICES, []) or []
 
-            filter_reasons = data.get("device_filter_reasons", {})
+            filter_reasons = data.get(ED_DEVICE_FILTER_REASONS, {})
             all_devices_info = []
             all_device_ids = []
 
@@ -161,7 +167,7 @@ class SunAllocatorPowerDistributionSensor(SensorEntity):
                     device_status,
                     float((allocation.get(dev_id) or 0)),
                     is_device_auto_control_enabled(config, dev_id),
-                    data.get("grid_blocked", {}),
+                    data.get(ED_GRID_BLOCKED, {}),
                 )
                 for dev_id in device_status
             }

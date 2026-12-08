@@ -14,6 +14,7 @@ import pytest
 
 from custom_components.sun_allocator.const import KEY_STARTUP_GRACE_PERIOD
 from custom_components.sun_allocator.core import power_processor as pp
+from custom_components.sun_allocator.core import device_state as ds
 
 
 def _now():
@@ -23,7 +24,7 @@ def _now():
 @pytest.fixture(autouse=True)
 def _no_persist(monkeypatch):
     # Avoid creating the persist coroutine (and its "never awaited" warning).
-    monkeypatch.setattr(pp, "persist_grace_state", lambda *a, **k: None)
+    monkeypatch.setattr(ds, "persist_grace_state", lambda *a, **k: None)
 
 
 def _apply(state, status, *, is_active, prev_on, now, min_on_time, device=None):
