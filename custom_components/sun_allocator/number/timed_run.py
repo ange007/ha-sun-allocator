@@ -21,9 +21,8 @@ from ..const import (
     DOMAIN,
     SIGNAL_POWER_DISTRIBUTION_UPDATED,
     CONF_DEVICE_ID,
-    CONF_DEVICE_ENTITY,
 )
-from ..core.entity_control import parse_relay_entity
+from ..core.entity_control import device_relay
 from ..core.timed_run import start_timed_run, cancel_timed_run, is_timed_override
 from ..sensor.utils import get_device_info
 
@@ -52,7 +51,7 @@ class SunAllocatorDeviceTimedRunNumber(NumberEntity):
         self._device_id = device_config.get(CONF_DEVICE_ID)
         self._device_config = device_config
         self._attr_unique_id = f"{self._entry_id}_{self._device_id}_timed_run"
-        self._relay_entity, _ = parse_relay_entity(device_config.get(CONF_DEVICE_ENTITY))
+        self._relay_entity, _ = device_relay(device_config)
 
     @property
     def device_info(self) -> DeviceInfo:

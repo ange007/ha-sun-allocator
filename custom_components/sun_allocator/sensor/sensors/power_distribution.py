@@ -12,6 +12,7 @@ from homeassistant.const import UnitOfPower
 from homeassistant.helpers.entity import DeviceInfo
 
 from ...core.logger import log_debug, journal_event
+from ...core.entity_control import device_relay
 
 from ...const import (
     DOMAIN,
@@ -93,13 +94,10 @@ class SunAllocatorPowerDistributionSensor(SensorEntity):
             all_devices_info = []
             all_device_ids = []
 
-            def _entity_exists(eid: str) -> bool:
-                """Check if entity exists using individual lookup instead of async_all()."""
-                if not eid:
-                    return False
-                # Strip |hvac_mode suffix for climate entities
-                clean_eid = eid.split("|")[0] if "|" in eid else eid
-                return self._hass.states.get(clean_eid) is not None
+            def _entity_exists(dev: dict) -> bool:
+                """Check if the device's entity exists (single lookup, not async_all())."""
+                eid, _ = device_relay(dev)
+                return bool(eid) and self._hass.states.get(eid) is not None
 
             for dev in all_devices:
                 dev_id = dev.get(CONF_DEVICE_ID)
@@ -110,7 +108,7 @@ class SunAllocatorPowerDistributionSensor(SensorEntity):
                 reason = None
                 if not entity_id:
                     reason = "No entity_id configured"
-                elif not _entity_exists(entity_id):
+                elif not _entity_exists(dev):
                     reason = "Entity not found in Home Assistant"
                 elif dev_id not in device_status:
                     reason = filter_reasons.get(dev_id, "Filtered (unknown reason)")
@@ -163,6 +161,7 @@ class SunAllocatorPowerDistributionSensor(SensorEntity):
                     device_status,
                     float((allocation.get(dev_id) or 0)),
                     is_device_auto_control_enabled(config, dev_id),
+                    data.get("grid_blocked", {}),
                 )
                 for dev_id in device_status
             }

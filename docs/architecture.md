@@ -29,6 +29,7 @@ custom_components/sun_allocator/
 │   ├── schedule.py                # Time/helper-based schedule check
 │   ├── solar_optimizer.py         # MPPT / current_max_power math
 │   ├── watchdog.py                # Stale-sensor fail-safe
+│   ├── input_health.py            # Repairs issue when a configured input sensor disappears
 │   ├── services.py                # set_relay_mode / set_relay_power handlers + device index
 │   ├── migrations.py              # ConfigEntryMigrator (versioned data migrations)
 │   ├── settings.py                # Internal tunables (constants)
@@ -128,12 +129,21 @@ so a manual toggle overrides them:
 
 1. **Reconcile external change** (`_detect_external_change`) — detect a user's manual
    toggle (records a sticky manual override) or an unresponsive device (retry / give up).
-2. **Classify manual state** (`decide_manual_state` → `auto` / `manual_off` / `manual_on`):
+2. **`require_grid` safety gate** (opted-in devices only) — placed deliberately *before*
+   the manual/auto split so it outranks everything, including a timed run: a timed run
+   bypasses battery protection by design, so without this a blackout could empty the
+   battery through a heavy load. Grid down → command OFF (only on the ON→OFF transition),
+   freeze any manual/timed override into `grid_frozen_overrides`, drop a `grid_forced_off`
+   restore marker, flag `grid_blocked` for the status sensor, and return 0 W. Grid back →
+   clear `grid_blocked` at once and thaw the frozen override once the grid has settled.
+   Devices with auto-control **off** never reach this function — `_sweep_require_grid_offline`
+   covers them separately at the top of `process_excess_power`.
+3. **Classify manual state** (`decide_manual_state` → `auto` / `manual_off` / `manual_on`):
    - `manual_off` — hold the device OFF, account 0 W, and return.
    - `manual_on` — apply battery-protection force-off (`decide_battery_soc_stop`); if it
      does not trip, account the user-forced draw and return (bypassing the schedule /
      usable filter — the user owns the relay, so it is not re-commanded).
-3. **Auto path only** (no active override):
+4. **Auto path only** (no active override):
    - `_filter_device` — schedule + `check_usable` template;
    - `_calculate_device_state` — hysteresis + debounce;
    - `_apply_min_on_time` → `_apply_startup_grace`;
@@ -204,6 +214,14 @@ once per cycle and passed into the control loop to drive the discharge-side stop
 | `probe_headroom_w` | `float` | Probe-discovered sustainable controllable-load budget |
 | `probe_state` | `dict` | Probe planner state between ticks |
 | `probe_battery_healthy` | `bool` | Set by the probe tick; gates the race-free budget floor |
+| `grid_blocked` | `dict[device_id, str]` | Devices the `require_grid` gate is holding down RIGHT NOW → drives the `no_grid` status. Cleared the instant the grid returns |
+| `grid_forced_off` | `dict[device_id, dict]` | Restore markers (`at`, `reason`, `prev_mode`) for devices the gate switched off — outlives the blackout, persisted in the restore store (`_grid_restore`) so it also survives a HA restart, keyed off by the settle-delayed restore |
+| `grid_frozen_overrides` | `dict[device_id, dict]` | Manual/timed force-on parked for the duration of a blackout, thawed once the grid settles |
+| `grid_ok_since` | `datetime` | Start of the current continuous grid-present run (`GRID_RESTORE_SETTLE_S` clock); dropped on any dropout |
+| `grid_weak_since` | `datetime` | Start of a run at/above the threshold but below threshold + hysteresis; after `GRID_WEAK_RETURN_S` the grid counts as back and this seeds `grid_ok_since` |
+| `grid_settle_needed` | `float` | How long the grid must be continuously present before a restore: `GRID_RESTORE_SETTLE_S`, or `GRID_SENSOR_STABLE_S` after a cut caused by the sensor dropping out |
+| `grid_last_verdict` | `tuple[bool, str]` | Last verdict from a READABLE grid sensor — what the gate holds through a short sensor dropout (inverters blank the reading for seconds while on battery) |
+| `grid_unknown_since` | `datetime` | Start of an unreadable grid sensor (`UNAVAILABLE_CLEAR_GRACE_S` hold before treating it as a blackout) |
 | `last_controlled_at` | `dict[device_id, datetime]` | Timestamp of last allocator-issued command |
 | `auto_control_switches` | `dict[device_id, SwitchEntity]` | Live entity refs for sync |
 | `power_allocation` | `dict[device_id, float]` | Latest watt allocation |
@@ -234,6 +252,13 @@ The migrator runs once at the start of every `async_setup_entry`. It is idempote
 
 ## Key Conventions
 
+- **Single entry points** (enforced by `tests/test_single_entry_points.py`) — each of these has exactly one implementation; a duplicate drifting is how two production bugs of the 1.4.0 cycle happened:
+  - a device's entity / hvac mode → `entity_control.device_relay(device)` (never `parse_relay_entity` on a stored device);
+  - "is this entity on?" → `entity_control.is_entity_on(domain, state)` (a climate is on when it is not `off`);
+  - device commands → `turn_on_entity` / `turn_off_entity` / `set_power_for_entity`;
+  - an off-cycle allocator run → `timed_run._trigger_reeval`;
+  - reading the grid-voltage sensor → `core/grid.py` (consumers keep their own verdict policy on top);
+  - writing the restore store → the `@_serialized` writers in `device_restore.py` (one lock per entry).
 - **No HA imports in `core/`** when avoidable — keeps modules unit-testable.
 - **All log calls** go through `core/logger.py` (`log_info`/`log_debug`/`log_warning`/`log_error`) so `LOG_DEVICE_ACTIONS` and journal hooks stay consistent.
 - **Internal magic constants** live in `core/settings.py`; user-facing keys live in `const.py`.

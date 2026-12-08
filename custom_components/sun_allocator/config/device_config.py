@@ -13,6 +13,7 @@ from homeassistant.helpers import (
     device_registry as dr,
 )
 
+from .utils import redisplay_defaults
 from ..core.logger import log_debug, log_info, log_error, audit_action, log_exception
 from ..utils import clean_entity_id_and_mode
 from .device_config_form import (
@@ -401,6 +402,11 @@ class DeviceConfigMixin:
                     if value == entity_id_from_input:
                         friendly_name = fn
                         break
+            # An unavailable entity is not in the live list, so a plain re-save of an
+            # unchanged device would wipe its stored friendly name. Keep it.
+            previous = getattr(self, "_device_config", None) or {}
+            if friendly_name is None and cleaned_id == previous.get(CONF_DEVICE_ENTITY):
+                friendly_name = previous.get(CONF_DEVICE_ENTITY_FRIENDLY_NAME)
 
             user_input[CONF_DEVICE_ENTITY_FRIENDLY_NAME] = friendly_name
 
@@ -466,6 +472,21 @@ class DeviceConfigMixin:
         return build_device_schedule_helper_schema(defaults)
 
 
+    def _sync_auto_control_switch(self):
+        """Push the saved auto-control flag to the device's switch entity.
+
+        Only ever called once the config entry has been written: syncing earlier (it used
+        to happen on the Basic step) left the switch showing a state the config never got
+        whenever the flow was abandoned on a later step — and the allocator reads config.
+        """
+        device_id = self._device_config.get(CONF_DEVICE_ID)
+        entry_data = self._get_entry_data()
+        if not device_id or entry_data is None:
+            return
+        switch = entry_data.get("auto_control_switches", {}).get(device_id)
+        if switch:
+            switch.sync_state(bool(self._device_config.get(CONF_AUTO_CONTROL_ENABLED, False)))
+
     async def _finalize_device_config(self):
         """Finalize device configuration and persist."""
         if self._action == ACTION_ADD:
@@ -494,6 +515,7 @@ class DeviceConfigMixin:
                     "[DeviceConfigMixin] Persisted devices: %d devices",
                     len(self._devices),
                 )
+                self._sync_auto_control_switch()
             except HomeAssistantError as e:
                 log_error("[DeviceConfigMixin] Failed to persist devices: %s", e)
                 log_exception("device_persist", e)
@@ -529,7 +551,9 @@ class DeviceConfigMixin:
                 self._device_config.update(user_input)
                 return await self.async_step_device_basic_settings()
 
-        schema = self._get_device_name_selection_schema(entities, self._device_config)
+        schema = self._get_device_name_selection_schema(
+            entities, redisplay_defaults(self._device_config, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_DEVICE_NAME_TYPE,
@@ -579,16 +603,6 @@ class DeviceConfigMixin:
 
             if not errors:
                 self._device_config.update(user_input)
-
-                # Sync the auto-control switch entity to the new config value.
-                device_id = self._device_config.get(CONF_DEVICE_ID)
-                new_enabled = self._device_config.get(CONF_AUTO_CONTROL_ENABLED, False)
-                entry_data = self._get_entry_data()
-                if device_id and entry_data is not None:
-                    switch = entry_data.get("auto_control_switches", {}).get(device_id)
-                    if switch:
-                        switch.sync_state(new_enabled)
-
                 return await self.async_step_device_advanced()
 
         # Pre-fill auto_control_enabled from the live switch state if available.
@@ -601,7 +615,9 @@ class DeviceConfigMixin:
                 if switch is not None:
                     display_defaults[CONF_AUTO_CONTROL_ENABLED] = bool(switch.is_on)
 
-        schema = self._get_device_basic_settings_schema(display_defaults)
+        schema = self._get_device_basic_settings_schema(
+            redisplay_defaults(display_defaults, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_DEVICE_BASIC_SETTINGS,
@@ -634,7 +650,9 @@ class DeviceConfigMixin:
         # stop_battery_soc is shown as stored (0 stays 0 = inherit global protection).
         display_defaults = dict(self._device_config)
 
-        schema = self._get_device_advanced_settings_schema(display_defaults)
+        schema = self._get_device_advanced_settings_schema(
+            redisplay_defaults(display_defaults, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_DEVICE_ADVANCED,
@@ -660,7 +678,9 @@ class DeviceConfigMixin:
                 self._device_config.update(user_input)
                 return await self._finalize_device_config()
 
-        schema = self._get_device_schedule_schema(self._device_config)
+        schema = self._get_device_schedule_schema(
+            redisplay_defaults(self._device_config, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_DEVICE_SCHEDULE,
@@ -683,7 +703,9 @@ class DeviceConfigMixin:
                 self._device_config.update(user_input)
                 return await self._finalize_device_config()
 
-        schema = self._get_device_schedule_helper_schema(self._device_config)
+        schema = self._get_device_schedule_helper_schema(
+            redisplay_defaults(self._device_config, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_DEVICE_SCHEDULE_HELPER,

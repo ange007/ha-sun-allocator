@@ -25,11 +25,11 @@ from homeassistant.core import callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 
-from ..const import DOMAIN, CONF_DEVICE_ID, CONF_DEVICE_ENTITY, CONF_DEVICE_NAME
+from ..const import DOMAIN, CONF_DEVICE_ID, CONF_DEVICE_NAME
 from ..core.entity_control import (
     turn_on_entity,
     turn_off_entity,
-    parse_relay_entity,
+    device_relay,
     is_entity_on,
 )
 from ..sensor.utils import get_device_info
@@ -49,9 +49,7 @@ class SunAllocatorDeviceManualSwitch(SwitchEntity):
         self._device_id = device_config.get(CONF_DEVICE_ID)
         self._device_config = device_config
         self._attr_unique_id = f"{entry_id}_{self._device_id}_manual_switch"
-        self._relay_entity, self._hvac_mode = parse_relay_entity(
-            device_config.get(CONF_DEVICE_ENTITY)
-        )
+        self._relay_entity, self._hvac_mode = device_relay(device_config)
         self._unsub = None
 
     @property

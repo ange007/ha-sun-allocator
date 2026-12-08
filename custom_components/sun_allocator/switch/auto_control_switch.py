@@ -11,10 +11,9 @@ from ..const import (
     CONF_DEVICE_ID,
     CONF_DEVICES,
     CONF_AUTO_CONTROL_ENABLED,
-    CONF_DEVICE_ENTITY,
     CONF_DEVICE_TURN_OFF_ON_AUTO_CONTROL_DISABLE,
 )
-from ..core.entity_control import turn_off_entity, parse_relay_entity
+from ..core.entity_control import turn_off_entity, device_relay
 from ..sensor.utils import get_device_info
 
 
@@ -140,7 +139,7 @@ class SunAllocatorDeviceAutoControlSwitch(SwitchEntity):
                 self._device_config,
             )
             if dev_cfg.get(CONF_DEVICE_TURN_OFF_ON_AUTO_CONTROL_DISABLE, False):
-                relay_entity, _ = parse_relay_entity(dev_cfg.get(CONF_DEVICE_ENTITY))
+                relay_entity, _ = device_relay(dev_cfg)
                 if relay_entity:
                     await turn_off_entity(self._hass, relay_entity, dev_cfg.get("device_name", ""))
         await self._reeval()

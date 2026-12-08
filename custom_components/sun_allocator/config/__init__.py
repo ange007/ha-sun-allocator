@@ -16,6 +16,7 @@ from . import solar_config
 from . import device_config
 from . import temperature_config
 from . import advanced_config
+from .utils import redisplay_defaults
 from ..core.logger import log_debug, audit_action
 
 from ..const import (
@@ -117,21 +118,18 @@ class SunAllocatorConfigFlow(
                 audit_action("solar_hub_saved", {"config": self._solar_config})
                 return await self.async_step_battery()
 
-        schema = self._get_solar_hub_schema(self._solar_config)
+        shown = redisplay_defaults(self._solar_config, user_input)
+        schema = self._get_solar_hub_schema(shown)
 
         extended_schema = schema.extend(
             {
                 vol.Required(
                     CONF_TEMPERATURE_COMPENSATION_ENABLED,
-                    default=self._solar_config.get(
-                        CONF_TEMPERATURE_COMPENSATION_ENABLED, False
-                    ),
+                    default=shown.get(CONF_TEMPERATURE_COMPENSATION_ENABLED, False),
                 ): selector({"boolean": {}}),
                 vol.Required(
                     CONF_ADVANCED_SETTINGS_ENABLED,
-                    default=self._solar_config.get(
-                        CONF_ADVANCED_SETTINGS_ENABLED, False
-                    ),
+                    default=shown.get(CONF_ADVANCED_SETTINGS_ENABLED, False),
                 ): selector({"boolean": {}}),
             }
         )
@@ -170,7 +168,7 @@ class SunAllocatorConfigFlow(
                 return await self.async_step_mppt_input()
 
         defaults = existing[idx] if idx < len(existing) else None
-        schema = self._get_mppt_input_schema(defaults)
+        schema = self._get_mppt_input_schema(redisplay_defaults(defaults, user_input))
 
         return self.async_show_form(
             step_id=STEP_MPPT_INPUT,
@@ -408,21 +406,18 @@ class SunAllocatorOptionsFlowHandler(
             CONF_MPPT_COUNT,
             len(self._solar_config.get(CONF_MPPT_INPUTS, [])) or 1,
         )
-        schema = self._get_solar_hub_schema(defaults)
+        shown = redisplay_defaults(defaults, user_input)
+        schema = self._get_solar_hub_schema(shown)
 
         extended_schema = schema.extend(
             {
                 vol.Required(
                     CONF_TEMPERATURE_COMPENSATION_ENABLED,
-                    default=self._solar_config.get(
-                        CONF_TEMPERATURE_COMPENSATION_ENABLED, False
-                    ),
+                    default=shown.get(CONF_TEMPERATURE_COMPENSATION_ENABLED, False),
                 ): selector({"boolean": {}}),
                 vol.Required(
                     CONF_ADVANCED_SETTINGS_ENABLED,
-                    default=self._solar_config.get(
-                        CONF_ADVANCED_SETTINGS_ENABLED, False
-                    ),
+                    default=shown.get(CONF_ADVANCED_SETTINGS_ENABLED, False),
                 ): selector({"boolean": {}}),
             }
         )
@@ -466,7 +461,7 @@ class SunAllocatorOptionsFlowHandler(
                 return await self.async_step_mppt_input()
 
         defaults = prior[idx] if idx < len(prior) else None
-        schema = self._get_mppt_input_schema(defaults)
+        schema = self._get_mppt_input_schema(redisplay_defaults(defaults, user_input))
 
         return self.async_show_form(
             step_id=STEP_MPPT_INPUT,

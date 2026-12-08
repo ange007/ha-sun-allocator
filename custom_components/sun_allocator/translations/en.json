@@ -103,6 +103,7 @@
           "debounce_time": "Debounce Time (s)",
           "min_on_time": "Minimum On-Time (s)",
           "allow_probe": "Allow Speculative Surplus (probe or forecast headroom)",
+          "require_grid": "Require Grid (never run during a blackout)",
           "start_battery_soc": "Start Above Battery SOC (%, charge-side)",
           "stop_battery_soc": "Stop Below Battery SOC (%, discharge-side; 0=use protection floor, 100=never discharge)",
           "actual_power_sensor": "Actual Power Sensor",
@@ -166,7 +167,7 @@
     "error": {
       "invalid_debounce_time": "Debounce time must be between 5 and 600 seconds",
       "invalid_min_on_time": "Minimum on-time must be between 0 and 3600 seconds",
-      "invalid_check_usable_template": "Invalid usable-condition template: it raised an error when rendered. Use valid Jinja, e.g. {{ states('sensor.temp')|float(0) > 21.5 }}.",
+      "invalid_check_usable_template": "The usable-condition template failed when rendered. Most often it reads an entity that is unavailable right now: give filters a default, e.g. states('sensor.temp')|float(0) > 21.5 instead of |float.",
       "invalid_inverter_self_consumption": "Inverter self-consumption must be between 0 and 500 W",
       "schedule_helper_required": "A helper entity is required when schedule mode is set to Helper",
       "device_name_required": "Device name is required",
@@ -281,6 +282,7 @@
           "debounce_time": "Debounce Time (s)",
           "min_on_time": "Minimum On-Time (s)",
           "allow_probe": "Allow Speculative Surplus (probe or forecast headroom)",
+          "require_grid": "Require Grid (never run during a blackout)",
           "start_battery_soc": "Start Above Battery SOC (%, charge-side)",
           "stop_battery_soc": "Stop Below Battery SOC (%, discharge-side; 0=use protection floor, 100=never discharge)",
           "actual_power_sensor": "Actual Power Sensor",
@@ -352,7 +354,7 @@
     "error": {
       "invalid_debounce_time": "Debounce time must be between 5 and 600 seconds",
       "invalid_min_on_time": "Minimum on-time must be between 0 and 3600 seconds",
-      "invalid_check_usable_template": "Invalid usable-condition template: it raised an error when rendered. Use valid Jinja, e.g. {{ states('sensor.temp')|float(0) > 21.5 }}.",
+      "invalid_check_usable_template": "The usable-condition template failed when rendered. Most often it reads an entity that is unavailable right now: give filters a default, e.g. states('sensor.temp')|float(0) > 21.5 instead of |float.",
       "invalid_inverter_self_consumption": "Inverter self-consumption must be between 0 and 500 W",
       "schedule_helper_required": "A helper entity is required when schedule mode is set to Helper",
       "device_name_required": "Device name is required",
@@ -803,7 +805,8 @@
           "filtered": "Filtered",
           "trying_on": "Trying to turn on",
           "trying_off": "Trying to turn off",
-          "unreachable": "Unreachable"
+          "unreachable": "Unreachable",
+          "no_grid": "No grid (forced off)"
         },
         "state_attributes": {
           "priority": {
@@ -832,6 +835,16 @@
           }
         }
       }
+    }
+  },
+  "issues": {
+    "input_sensor_missing": {
+      "title": "SunAllocator input sensor {entity_id} no longer exists",
+      "description": "The {role} sensor `{entity_id}` configured in SunAllocator no longer exists in Home Assistant. SunAllocator reads it as 0, so the excess calculation is unreliable (with a missing PV voltage it stays at 0 and nothing is allocated).\n\nRestore the entity (for example re-enable it in the device firmware) or pick another sensor in the SunAllocator settings. This issue disappears on its own once the sensor reports a value again."
+    },
+    "input_sensor_unavailable": {
+      "title": "SunAllocator input sensor {entity_id} has been unavailable for a day",
+      "description": "The {role} sensor `{entity_id}` configured in SunAllocator has been unavailable for over 24 hours. SunAllocator reads it as 0, so the excess calculation is unreliable.\n\nCheck the device that provides it, or pick another sensor in the SunAllocator settings. This issue disappears on its own once the sensor reports a value again."
     }
   }
 }

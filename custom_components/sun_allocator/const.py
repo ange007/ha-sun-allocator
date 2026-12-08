@@ -78,6 +78,13 @@ CONF_DEVICE_MAX_ON_TIME_PER_DAY = "max_on_time_per_day"
 # on genuine (cautious) excess, never on speculative probe budget.
 CONF_DEVICE_ALLOW_PROBE = "allow_probe"
 DEFAULT_DEVICE_ALLOW_PROBE = True
+# Hard safety gate: this device may run ONLY while the grid is present (per the hub's
+# grid-voltage sensor). Blackout → forced off, so a heavy load (e.g. floor heating) cannot
+# drain the battery when there is no mains. Unlike the schedule/SOC gates this beats manual
+# AND timed runs — a timed run deliberately bypasses battery protection, so without this a
+# blackout would let it empty the battery. No grid sensor configured = gate disabled.
+CONF_DEVICE_REQUIRE_GRID = "require_grid"
+DEFAULT_DEVICE_REQUIRE_GRID = False
 
 # Scheduling constants
 CONF_DEVICE_SCHEDULE_MODE = "schedule_mode"
@@ -128,6 +135,23 @@ DEFAULT_GRID_MIN_VOLTAGE = 200.0
 # glitch into a lost force-on and relay flapping. Hold the last known state through
 # outages shorter than this; only a SUSTAINED outage clears it (fresh start). Seconds.
 UNAVAILABLE_CLEAR_GRACE_S = 120.0
+# Symmetric restore for the require_grid gate: the gate is OUR action, so we undo it
+# ourselves rather than leaving the device dead until someone notices. The grid must be
+# back CONTINUOUSLY for this long before a device we cut is switched on again — a mains
+# that flickers back for a few seconds would otherwise flap a heavy relay. Seconds.
+GRID_RESTORE_SETTLE_S = 120.0
+# Coming back needs this much MORE than the "grid present" threshold: a weak mains sitting
+# around the threshold (193–206 V seen live) otherwise flips the verdict dozens of times.
+GRID_HYSTERESIS_V = 10.0
+# …but hysteresis alone would keep a device off for HOURS on a weak mains that never reaches
+# min + hysteresis (rural / end-of-line grids sitting at 200–209 V are common). Holding at or
+# above the plain threshold continuously for this long also counts as the grid being back;
+# a dip below the threshold restarts the window, so brownout chatter is still ignored. Seconds.
+GRID_WEAK_RETURN_S = 600.0
+# After a cut caused by the grid SENSOR being unreadable (not by a real low reading), the
+# restore waits for this long of continuous, present readings: a flaky sensor that comes
+# back for 2–3 min at a time otherwise cycles a heavy relay every few minutes. Seconds.
+GRID_SENSOR_STABLE_S = 600.0
 # Local time of day at which per-day states reset — the sticky manual overrides and the
 # on-time / max_on_time_per_day accumulators roll over on this "logical day" boundary
 # instead of calendar midnight. Stored as an "HH:MM:SS" string (HA TimeSelector). Default

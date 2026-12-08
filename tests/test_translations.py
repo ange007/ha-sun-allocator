@@ -403,3 +403,31 @@ def test_action_options():
         for action in actions:
             assert action in all_action_options, \
                 f"{lang}.json missing action option '{action}'"
+
+def _all_strings(node, path=""):
+    """Yield (dotted_path, text) for every string leaf of a translation tree."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _all_strings(value, f"{path}.{key}" if path else key)
+    elif isinstance(node, str):
+        yield path, node
+
+
+def test_every_string_is_valid_icu_messageformat():
+    """The HA frontend renders translations as ICU MessageFormat, where ``{`` opens an
+    argument. Any brace that is not a plain ``{placeholder}`` breaks rendering and the
+    user sees "Translation error: MALFORMED_ARGUMENT" instead of the message — which is
+    exactly how a Jinja example (``{{ states(...) }}``) inside an error text hid the real
+    validation error from the user."""
+    import re
+
+    placeholder = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
+    translations_dir = Path(__file__).parent.parent / "custom_components" / "sun_allocator" / "translations"
+    bad = []
+    for file in sorted(translations_dir.glob("*.json")):
+        data = json.loads(file.read_text(encoding="utf-8"))
+        for key, text in _all_strings(data):
+            stripped = placeholder.sub("", text)
+            if "{" in stripped or "}" in stripped:
+                bad.append(f"{file.name}: {key} → {text!r}")
+    assert not bad, "Non-ICU braces in translations:\n" + "\n".join(bad)

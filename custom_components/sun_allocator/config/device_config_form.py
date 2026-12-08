@@ -47,6 +47,9 @@ from ..const import (
     CONF_DEVICE_MAX_ON_TIME_PER_DAY,
     CONF_DEVICE_ALLOW_PROBE,
     DEFAULT_DEVICE_ALLOW_PROBE,
+    CONF_DEVICE_REQUIRE_GRID,
+    DEFAULT_DEVICE_REQUIRE_GRID,
+    CONF_DEVICE_ENTITY_FRIENDLY_NAME,
 )
 
 
@@ -74,12 +77,23 @@ def build_device_name_selection_schema(entities, defaults=None):
     # Options carry a mode suffix but stored defaults are cleaned — reconstruct
     # the full value so the saved row pre-selects on edit. Climate uses hvac_mode;
     # everything else uses the control_mode.
-    if default_entity != NONE_OPTION:
+    # A value that already carries its suffix came straight from the picker (a step
+    # re-shown after an error) and must be used as-is, not suffixed a second time.
+    if default_entity != NONE_OPTION and "|" not in default_entity:
         if defaults.get("hvac_mode"):
             default_entity = f"{default_entity}|{defaults['hvac_mode']}"
         elif "." in default_entity and default_entity.split(".")[0] != DOMAIN_CLIMATE:
             control_mode = defaults.get(CONF_DEVICE_CONTROL_MODE, CONTROL_MODE_ON_OFF)
             default_entity = f"{default_entity}|{control_mode}"
+
+    # The picker only lists entities that are live right now, but the stored one is the
+    # default. If it has gone unavailable (or its integration was replaced, or a light is
+    # not reported as dimmable at the moment) HA rejects the form with "value must be one
+    # of …" and the device can no longer be saved at all — not even to pick the
+    # replacement. Keep the stored value selectable, clearly marked, next to the live list.
+    if default_entity != NONE_OPTION and default_entity not in {o["value"] for o in options}:
+        name = defaults.get(CONF_DEVICE_ENTITY_FRIENDLY_NAME) or default_entity.split("|")[0]
+        options.append({"label": f"⚠ {name} (unavailable)", "value": default_entity})
 
     schema_dict = {
         Required(
@@ -175,6 +189,12 @@ def build_device_advanced_settings_schema(defaults=None):
         Required(
             CONF_DEVICE_ALLOW_PROBE,
             default=defaults.get(CONF_DEVICE_ALLOW_PROBE, DEFAULT_DEVICE_ALLOW_PROBE),
+        ): selector({"boolean": {}}),
+
+        # Hard safety gate — needs the hub's grid-voltage sensor to have any effect.
+        Required(
+            CONF_DEVICE_REQUIRE_GRID,
+            default=defaults.get(CONF_DEVICE_REQUIRE_GRID, DEFAULT_DEVICE_REQUIRE_GRID),
         ): selector({"boolean": {}}),
 
         # START (charge-side): begin only when SOC >= this. 0 = off.

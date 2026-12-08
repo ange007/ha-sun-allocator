@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import time
 from datetime import timedelta
 
 import voluptuous as vol
@@ -13,6 +14,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_time_interval,
 )
@@ -23,7 +25,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 
-from .core.entity_control import set_mode_for_entity, parse_relay_entity
+from .core.entity_control import set_mode_for_entity, device_relay, is_entity_on
 from .core.logger import log_info, log_debug, log_warning, log_error
 from .core.settings import LOG_STARTUP_DEVICES
 from .core.device_restore import (
@@ -33,6 +35,7 @@ from .core.device_restore import (
     load_grace_state,
     load_manual_overrides,
     load_on_time_state,
+    load_grid_restore,
     _load_restore_data,
 )
 from .core.services import handle_set_relay_mode, handle_set_relay_power, rebuild_device_index
@@ -41,6 +44,9 @@ from .core.mode_select import mode_select_state_listener
 from .core.power_processor import process_excess_power, _read_battery_soc
 from .core.watchdog import watchdog_check
 from .core import probe
+from .core.timed_run import _trigger_reeval
+from .core.grid import grid_min_voltage, grid_present, grid_volts
+from .core.input_health import check_inputs, INPUT_HEALTH_CHECK_PERIOD_S
 from .sensor.utils import get_sensor_state_safely
 
 from .const import (
@@ -53,6 +59,10 @@ from .const import (
     CONF_ESPHOME_MODE_SELECT_ENTITY,
     CONF_DEVICE_ENTITY,
     CONF_AUTO_CONTROL_ENABLED,
+    CONF_GRID_VOLTAGE_SENSOR,
+    GRID_RESTORE_SETTLE_S,
+    UNAVAILABLE_CLEAR_GRACE_S,
+    GRID_WEAK_RETURN_S,
     CONF_DEVICES,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
@@ -77,7 +87,6 @@ from .const import (
     CONF_SIM_OVERRIDE_BATTERY_SOC,
     CONF_SIM_BATTERY_SOC,
     DEFAULT_SIM_BATTERY_SOC,
-    STATE_ON,
     DOMAIN_LIGHT,
     DOMAIN_SWITCH,
     DOMAIN_INPUT_BOOLEAN,
@@ -154,17 +163,15 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
             if domain == DOMAIN_LIGHT:
                 br = int(new_state.attributes.get("brightness", 0))
                 percent = (br / MAX_BRIGHTNESS) * MAX_PERCENTAGE if br > 0 else 0
-                is_on = new_state.state == STATE_ON
+                is_on = is_entity_on(domain, new_state)
             elif domain in [
                 DOMAIN_SWITCH,
                 DOMAIN_INPUT_BOOLEAN,
                 DOMAIN_AUTOMATION,
                 DOMAIN_SCRIPT,
+                DOMAIN_CLIMATE,
             ]:
-                is_on = new_state.state == STATE_ON
-                percent = 100 if is_on else 0
-            elif domain == DOMAIN_CLIMATE:
-                is_on = new_state.state != "off"
+                is_on = is_entity_on(domain, new_state)
                 percent = 100 if is_on else 0
             await persist_device_state(
                 hass, config_entry, entity_id, percent=percent, is_on=is_on
@@ -185,7 +192,7 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
             # loop clears state exactly once the outage exceeds UNAVAILABLE_CLEAR_GRACE_S
             # (see _clear_stale_unavailable in core/power_processor.py).
             for dev in config_entry.data.get(CONF_DEVICES, []):
-                dev_entity_id, _ = parse_relay_entity(dev.get(CONF_DEVICE_ENTITY))
+                dev_entity_id, _ = device_relay(dev)
                 if dev_entity_id and dev_entity_id == entity_id:
                     dev_id = dev.get(CONF_DEVICE_ID)
                     if dev_id:
@@ -197,7 +204,7 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
             # Recovered within (or after) grace: drop the outage stamp so the loop
             # stops counting. State/override were held, so control resumes seamlessly.
             for dev in config_entry.data.get(CONF_DEVICES, []):
-                dev_entity_id, _ = parse_relay_entity(dev.get(CONF_DEVICE_ENTITY))
+                dev_entity_id, _ = device_relay(dev)
                 if dev_entity_id == entity_id:
                     entry_data.get("unavailable_since", {}).pop(dev.get(CONF_DEVICE_ID), None)
             await restore_entity_state(hass, config_entry, entity_id)
@@ -205,7 +212,7 @@ async def _setup_entity_state_listeners(hass, config_entry, entry_data):
     relay_entities = set()
     mode_entities = set()
     for dev in config_entry.data.get(CONF_DEVICES, []):
-        relay_entity, _ = parse_relay_entity(dev.get(CONF_DEVICE_ENTITY))
+        relay_entity, _ = device_relay(dev)
         mode_select_entity = dev.get(CONF_ESPHOME_MODE_SELECT_ENTITY)
         if relay_entity:
             relay_entities.add(relay_entity)
@@ -415,6 +422,12 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigType):
         "config": config_entry.data,
         "unsub_update_listener": None,
         "unsub_auto_control": None,
+        "unsub_grid_tracker": None,
+        "unsub_grid_settle": None,
+        "unsub_grid_initial": None,
+        # Seeded here (not only in setup_auto_control) because setup_auto_control
+        # returns early when no device has auto-control on, yet the control loop
+        # writes entry_data[CONF_POWER_ALLOCATION][device_id] unconditionally.
         CONF_POWER_ALLOCATION: {},
     }
     hass.data[DOMAIN][config_entry.entry_id] = entry_data
@@ -493,7 +506,112 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
 
     _call_unsubscribers(
         entry_data,
-        ["unsub_auto_control", "unsub_watchdog_timer", "unsub_probe_timer"],
+        ["unsub_auto_control", "unsub_watchdog_timer", "unsub_probe_timer",
+         "unsub_grid_tracker", "unsub_grid_settle", "unsub_grid_initial"],
+    )
+
+    # require_grid restore state survives a restart: devices the gate cut, and force-ons it
+    # froze for the blackout. Loaded before the no-auto-control early return (the typical
+    # require_grid device is vendor-driven) and only once per entry lifetime — this function
+    # re-runs (auto-control switched on, HA-started retry) and must not clobber markers the
+    # running loop has written since.
+    if not entry_data.get("_grid_restore_loaded"):
+        entry_data["_grid_restore_loaded"] = True
+        forced_off, frozen = await load_grid_restore(hass, config_entry)
+        if forced_off or frozen:
+            entry_data.setdefault("grid_forced_off", {}).update(forced_off)
+            entry_data.setdefault("grid_frozen_overrides", {}).update(frozen)
+            log_info(
+                "[require_grid] restored %d cut marker(s) and %d frozen force-on(s) after restart",
+                len(forced_off), len(frozen),
+            )
+
+    # Grid tracking is wired up REGARDLESS of auto-control (note the early return below):
+    # the per-device require_grid safety gate must fire promptly on a blackout even when the
+    # integration otherwise leaves every device alone (vendor-app control). Without this the
+    # enforcement would wait for the next excess-sensor change, which can be many minutes.
+    grid_sensor = config_entry.data.get(CONF_GRID_VOLTAGE_SENSOR)
+    if grid_sensor:
+        min_grid_v = grid_min_voltage(config_entry.data)
+
+        # The tracker's own view of the verdict, with the SAME hysteresis as the gate. A plain
+        # threshold here would call 201 V "back" while the gate waits for 210 V — the rise to
+        # 210 V would then not be a change for the tracker and nothing would run the restore.
+        verdict = {"present": None}
+
+        async def _run_allocator(_now=None):
+            await _trigger_reeval(hass, config_entry, entry_data)
+
+        def _arm(delay):
+            entry_data["unsub_grid_settle"] = async_call_later(hass, delay, _run_allocator)
+
+        async def _watch_weak_band(state):
+            # Still "gone" for the gate, but at/above the plain threshold: a weak grid the gate
+            # calls back after GRID_WEAK_RETURN_S. On entering the band run the loop once (so
+            # the gate starts that clock) and arm a check for when it ends — with auto-control
+            # off nothing else would, and the device would never come back.
+            volts = grid_volts(state)
+            in_band = volts is not None and volts >= min_grid_v
+            if in_band and not verdict.get("weak_armed"):
+                verdict["weak_armed"] = True
+                _call_unsubscribers(entry_data, ["unsub_grid_settle"])
+                await _run_allocator()
+                _arm(GRID_WEAK_RETURN_S + 5)
+            elif not in_band:
+                verdict["weak_armed"] = False
+
+        async def handle_grid_change(event):
+            # Only a CHANGE OF VERDICT triggers a run. A grid-voltage sensor ticks every
+            # few seconds (231.2 → 231.4 → …); running the whole allocator on each reading
+            # would multiply the loop rate ~10x and quietly shift every timing-sensitive
+            # behaviour (debounce, probe dwell, retry throttle) for anyone who merely has
+            # the sensor configured for the 1.3.1 manual bypass.
+            was = verdict["present"]
+            if was is None:
+                was = grid_present(event.data.get("old_state"), min_grid_v)
+            new = grid_present(event.data.get("new_state"), min_grid_v, was_present=was)
+            if new is None:
+                # Unreadable: not a verdict of its own (the gate holds its last one through a
+                # blip). But if it stays unreadable the gate fails closed after the grace —
+                # and with auto-control off nothing else would run the loop to apply that.
+                if was is not None:
+                    _call_unsubscribers(entry_data, ["unsub_grid_settle"])
+                    _arm(UNAVAILABLE_CLEAR_GRACE_S + 5)
+                verdict["present"] = was
+                return
+            if new == was:
+                verdict["present"] = new
+                if new is False:
+                    await _watch_weak_band(event.data.get("new_state"))
+                return
+            verdict["present"] = new
+            verdict["weak_armed"] = False
+            _call_unsubscribers(entry_data, ["unsub_grid_settle"])
+            await _run_allocator()
+            if new is True:
+                # The restore is deliberately delayed (GRID_RESTORE_SETTLE_S, longer after a
+                # sensor-outage cut), and for a vendor-driven install this listener is the
+                # ONLY thing that ever runs the loop — the probe/watchdog timers live past the
+                # early return below. Without this one-shot the device would stay off.
+                _arm(entry_data.get("grid_settle_needed", GRID_RESTORE_SETTLE_S) + 5)
+
+        entry_data["unsub_grid_tracker"] = async_track_state_change_event(
+            hass, [grid_sensor], handle_grid_change
+        )
+        # Evaluate once shortly after setup: a HA restart during a blackout would otherwise
+        # leave a require_grid device running on battery until the mains happened to flip.
+        entry_data["unsub_grid_initial"] = async_call_later(hass, 60, _run_allocator)
+        log_info("Tracking grid sensor for the require_grid gate: %s", grid_sensor)
+
+    # Raise a Repairs issue when a configured input sensor disappears. Runs even with
+    # no auto-controlled device, since the sensors and the excess still depend on it.
+    async def _input_health_tick(now):
+        check_inputs(
+            hass, config_entry.entry_id, entry_data, config_entry.data, time.time()
+        )
+
+    entry_data["unsub_input_health"] = async_track_time_interval(
+        hass, _input_health_tick, timedelta(seconds=INPUT_HEALTH_CHECK_PERIOD_S)
     )
 
     devices = config_entry.data.get(CONF_DEVICES, [])
@@ -798,6 +916,10 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigType):
             "unsub_mode_listener",
             "unsub_watchdog_timer",
             "unsub_probe_timer",
+            "unsub_grid_tracker",
+            "unsub_grid_settle",
+            "unsub_grid_initial",
+            "unsub_input_health",
             "unsub_restore_listener",
             "unsub_ha_start",
         ],

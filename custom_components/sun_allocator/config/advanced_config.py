@@ -4,6 +4,7 @@ from typing import Dict, Any, Optional
 
 import voluptuous as vol
 
+from .utils import redisplay_defaults
 from ..core.logger import log_error, log_exception, audit_action
 from .advanced_config_form import build_advanced_config_schema
 
@@ -85,7 +86,9 @@ class AdvancedConfigMixin:
                 # Save and proceed
                 return await self._save_and_return()
 
-        schema = self._get_advanced_config_schema(self._solar_config)
+        schema = self._get_advanced_config_schema(
+            redisplay_defaults(self._solar_config, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_ADVANCED_SETTINGS,

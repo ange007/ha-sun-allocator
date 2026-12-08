@@ -78,12 +78,48 @@ class SunAllocatorExcessSensor(BaseSunAllocatorSensor):
         )
         self._last_published_excess = None
 
+    # Attributes that matter to someone reading them (the probe reads the numeric ones,
+    # users and automations read the flags). The deadband may only skip a write when none
+    # of them changed meaningfully — otherwise a value pinned at 0 (every night, and by day
+    # below the sharing SOC) froze the published attributes indefinitely.
+    _SIGNIFICANT_FLAGS = (
+        "battery_discharging", "curtailment_detected", "excess_possible",
+        "energy_harvesting_possible",
+    )
+    _SIGNIFICANT_NUMBERS = (
+        "battery_power", "pv_power", "current_max_power", "consumption",
+        "forecast_untapped_w", "forecast_potential_w",
+    )
+
     @property
     def native_value(self):
-        """Return the excess value and remember it as the last published value."""
+        """Return the excess value and remember what was published with it."""
         value = super().native_value
         self._last_published_excess = value
+        self._last_published_attrs = dict(self._attr_extra_state_attributes)
         return value
+
+    def _attributes_moved(self, band: float) -> bool:
+        """True when a significant attribute differs from the last published copy."""
+        last = getattr(self, "_last_published_attrs", None)
+        if last is None:
+            return False  # nothing published to compare against — the value alone decides
+        now = self._attr_extra_state_attributes
+        if any(now.get(k) != last.get(k) for k in self._SIGNIFICANT_FLAGS):
+            return True
+        for key in self._SIGNIFICANT_NUMBERS:
+            a, b = now.get(key), last.get(key)
+            if a is None or b is None:
+                if a != b:
+                    return True
+                continue
+            try:
+                if abs(float(a) - float(b)) >= band:
+                    return True
+            except (TypeError, ValueError):
+                if a != b:
+                    return True
+        return False
 
     def _should_skip_update(self) -> bool:
         """Skip the write when excess moved less than the deadband (0-crossings
@@ -105,6 +141,8 @@ class SunAllocatorExcessSensor(BaseSunAllocatorSensor):
             return False
         cmax = self._attr_extra_state_attributes.get("current_max_power") or 0.0
         band = max(self._DEADBAND_W, self._DEADBAND_PCT * float(cmax))
+        if self._attributes_moved(band):
+            return False
         return abs(float(new) - float(last)) < band
 
 
@@ -143,11 +181,18 @@ class SunAllocatorExcessSensor(BaseSunAllocatorSensor):
         net_charge = (
             -float(battery_power or 0) if battery_power_reversed else float(battery_power or 0)
         )
-        if net_charge < -discharge_tolerance_w:
-            self._discharge_streak = getattr(self, "_discharge_streak", 0) + 1
-        else:
-            self._discharge_streak = 0
-        discharge_confirmed = self._discharge_streak >= DEFAULT_EXCESS_DISCHARGE_STREAK
+        # One input change → one streak step. The value is computed twice per change (the
+        # deadband check, then the write), and counting both confirmed a "3 readings"
+        # discharge after 2. Holding the snapshot reference keeps identity reliable.
+        if sensor_values is not getattr(self, "_streak_input", None):
+            self._streak_input = sensor_values
+            if net_charge < -discharge_tolerance_w:
+                self._discharge_streak = getattr(self, "_discharge_streak", 0) + 1
+            else:
+                self._discharge_streak = 0
+        discharge_confirmed = (
+            getattr(self, "_discharge_streak", 0) >= DEFAULT_EXCESS_DISCHARGE_STREAK
+        )
         effective_battery_power = battery_power
         if net_charge < -discharge_tolerance_w and not discharge_confirmed:
             effective_battery_power = (

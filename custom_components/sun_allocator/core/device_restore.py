@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import functools
 from datetime import date, datetime
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .logger import log_info, log_debug
-from .entity_control import set_power_for_entity, set_mode_for_entity, parse_relay_entity
+from .entity_control import set_power_for_entity, set_mode_for_entity, device_relay, is_entity_on
 
 from ..const import (
+    CONF_DEVICE_CONTROL_MODE,
+    CONTROL_MODE_PROPORTIONAL,
     DOMAIN,
     DOMAIN_CLIMATE,
     CONF_DEVICES,
-    CONF_DEVICE_ENTITY,
     CONF_DEVICE_ID,
     CONF_ESPHOME_MODE_SELECT_ENTITY,
 )
@@ -32,6 +34,8 @@ _MANUAL_STORAGE_KEY = "_manual_overrides"
 # Reserved key for today's accumulated on-time per device (the runtime sensor and the
 # max_on_time_per_day gate), so a restart mid-day doesn't reset the daily total to 0.
 _ON_TIME_STORAGE_KEY = "_on_time_state"
+# require_grid restore state: devices the gate cut + force-ons it froze for the blackout.
+_GRID_STORAGE_KEY = "_grid_restore"
 
 
 def _get_store(hass, config_entry) -> Store:
@@ -49,6 +53,34 @@ async def _save_restore_data(hass, config_entry, data: dict):
     await store.async_save(data)
 
 
+# One lock per (event loop, config entry). Every writer below does load → change its own
+# key → save on a fresh Store, with awaits in between. Run concurrently — and they are: a
+# single relay change fires the entity listener while the cycle that caused it persists
+# overrides, on-time and grace in background tasks — the last save silently discarded the
+# others' changes. That is how a timed run armed a minute before a restart came back gone.
+_RESTORE_LOCKS: dict = {}
+
+
+def _restore_lock(config_entry) -> asyncio.Lock:
+    key = (id(asyncio.get_running_loop()), config_entry.entry_id)
+    lock = _RESTORE_LOCKS.get(key)
+    if lock is None:
+        lock = _RESTORE_LOCKS[key] = asyncio.Lock()
+    return lock
+
+
+def _serialized(func):
+    """Run a restore-storage writer under the per-entry lock (args: hass, config_entry, …)."""
+
+    @functools.wraps(func)
+    async def wrapper(hass, config_entry, *args, **kwargs):
+        async with _restore_lock(config_entry):
+            return await func(hass, config_entry, *args, **kwargs)
+
+    return wrapper
+
+
+@_serialized
 async def persist_device_state(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -75,6 +107,7 @@ async def persist_device_state(
         await _save_restore_data(hass, config_entry, restore_data)
 
 
+@_serialized
 async def persist_grace_state(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -121,6 +154,39 @@ async def load_grace_state(hass: HomeAssistant, config_entry: ConfigEntry) -> di
     return out
 
 
+def serialize_override(ov: dict) -> dict:
+    """A manual / timed override as JSON-safe data — the one definition of its stored shape."""
+    since = ov.get("since")
+    until = ov.get("until")
+    return {
+        "since": since.isoformat() if isinstance(since, datetime) else None,
+        "state": bool(ov.get("state")),
+        "until": until.isoformat() if isinstance(until, datetime) else None,
+        "ignore_battery": bool(ov.get("ignore_battery")),
+        "timer_minutes": ov.get("timer_minutes"),
+    }
+
+
+def deserialize_override(raw) -> dict | None:
+    """Inverse of :func:`serialize_override`; None when the entry is malformed."""
+    try:
+        entry = {"since": datetime.fromisoformat(raw["since"]), "state": bool(raw["state"])}
+    except (TypeError, ValueError, KeyError):
+        return None
+    # Timed-run fields are optional (older stored overrides won't have them).
+    until_iso = raw.get("until")
+    if until_iso:
+        try:
+            entry["until"] = datetime.fromisoformat(until_iso)
+            entry["ignore_battery"] = bool(raw.get("ignore_battery"))
+            if raw.get("timer_minutes") is not None:
+                entry["timer_minutes"] = int(raw["timer_minutes"])
+        except (TypeError, ValueError):
+            pass  # keep the base manual_on, drop the unparsable timer fields
+    return entry
+
+
+@_serialized
 async def persist_manual_overrides(
     hass: HomeAssistant, config_entry: ConfigEntry, overrides: dict
 ) -> None:
@@ -130,17 +196,7 @@ async def persist_manual_overrides(
     "state": bool}}``. The ``since`` datetime is stored as ISO text. Idempotent — a no-op
     when the serialized form already matches what is stored.
     """
-    serial = {}
-    for did, ov in (overrides or {}).items():
-        since = ov.get("since")
-        until = ov.get("until")
-        serial[did] = {
-            "since": since.isoformat() if isinstance(since, datetime) else None,
-            "state": bool(ov.get("state")),
-            "until": until.isoformat() if isinstance(until, datetime) else None,
-            "ignore_battery": bool(ov.get("ignore_battery")),
-            "timer_minutes": ov.get("timer_minutes"),
-        }
+    serial = {did: serialize_override(ov) for did, ov in (overrides or {}).items()}
     restore_data = await _load_restore_data(hass, config_entry)
     if restore_data.get(_MANUAL_STORAGE_KEY) == serial:
         return
@@ -158,25 +214,65 @@ async def load_manual_overrides(hass: HomeAssistant, config_entry: ConfigEntry) 
     raw = restore_data.get(_MANUAL_STORAGE_KEY, {}) or {}
     out: dict = {}
     for did, ov in raw.items():
-        try:
-            entry = {"since": datetime.fromisoformat(ov["since"]), "state": bool(ov["state"])}
-        except (TypeError, ValueError, KeyError):
+        entry = deserialize_override(ov)
+        if entry is None:
             log_debug("[manual] dropping malformed override %s=%r", did, ov)
             continue
-        # Timed-run fields are optional (older stored overrides won't have them).
-        until_iso = ov.get("until")
-        if until_iso:
-            try:
-                entry["until"] = datetime.fromisoformat(until_iso)
-                entry["ignore_battery"] = bool(ov.get("ignore_battery"))
-                if ov.get("timer_minutes") is not None:
-                    entry["timer_minutes"] = int(ov["timer_minutes"])
-            except (TypeError, ValueError):
-                pass  # keep the base manual_on, drop the unparsable timer fields
         out[did] = entry
     return out
 
 
+@_serialized
+async def persist_grid_restore(
+    hass: HomeAssistant, config_entry: ConfigEntry, forced_off: dict, frozen: dict
+) -> None:
+    """Persist the require_grid gate's restore state so it survives a HA restart.
+
+    ``forced_off`` = devices the gate cut (``{"at", "reason", "prev_mode"}``); ``frozen`` =
+    manual/timed force-ons parked for the blackout. Kept only in memory, a restart during a
+    blackout wiped them and the floor heating was never switched back on.
+    """
+    serial = {
+        "forced_off": {
+            did: {
+                "at": m["at"].isoformat() if isinstance(m.get("at"), datetime) else None,
+                "reason": m.get("reason"),
+                "prev_mode": m.get("prev_mode"),
+            }
+            for did, m in (forced_off or {}).items()
+        },
+        "frozen": {did: serialize_override(ov) for did, ov in (frozen or {}).items()},
+    }
+    restore_data = await _load_restore_data(hass, config_entry)
+    if restore_data.get(_GRID_STORAGE_KEY) == serial:
+        return
+    restore_data[_GRID_STORAGE_KEY] = serial
+    await _save_restore_data(hass, config_entry, restore_data)
+
+
+async def load_grid_restore(hass: HomeAssistant, config_entry: ConfigEntry) -> tuple[dict, dict]:
+    """Return ``(forced_off, frozen)`` from storage; malformed entries are dropped."""
+    restore_data = await _load_restore_data(hass, config_entry)
+    raw = restore_data.get(_GRID_STORAGE_KEY, {}) or {}
+    forced_off: dict = {}
+    for did, m in (raw.get("forced_off") or {}).items():
+        try:
+            forced_off[did] = {
+                "at": datetime.fromisoformat(m["at"]),
+                "reason": m.get("reason"),
+                "prev_mode": m.get("prev_mode"),
+            }
+        except (TypeError, ValueError, KeyError):
+            log_debug("[require_grid] dropping malformed restore marker %s=%r", did, m)
+    frozen: dict = {}
+    for did, ov in (raw.get("frozen") or {}).items():
+        entry = deserialize_override(ov)
+        if entry is not None:
+            frozen[did] = entry
+    return forced_off, frozen
+
+
+@_serialized
 async def persist_on_time_state(hass: HomeAssistant, config_entry: ConfigEntry, on_time_state: dict) -> None:
     """Persist today's accumulated on-time per device (``on_time_day`` + ``on_time_accum_sec``)
     plus the start of any IN-PROGRESS session (``last_on_time``) so a HA restart mid-day
@@ -247,6 +343,7 @@ async def load_on_time_state(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     return out
 
 
+@_serialized
 async def persist_mode_state(
     hass: HomeAssistant, config_entry: ConfigEntry, entity_id: str, mode: str
 ) -> None:
@@ -268,13 +365,23 @@ def _build_climate_target(base_entity: str, hvac_suffix: str | None) -> str:
     return base_entity
 
 
+def _is_proportional(device) -> bool:
+    """Same rule as the v1.3.0 control_mode migration, so a device that somehow still lacks
+    the key (it runs before anything reads config, but storage is user-editable) is
+    classified the way the migration would have classified it."""
+    mode = device.get(CONF_DEVICE_CONTROL_MODE)
+    if mode is not None:
+        return mode == CONTROL_MODE_PROPORTIONAL
+    return bool(device.get(CONF_ESPHOME_MODE_SELECT_ENTITY))
+
+
 async def _restore_relay(hass, device, restore_data, *, force: bool):
     """Apply the persisted state for a single device's relay entity.
 
     ``force`` skips the "already at desired state" check (used when an entity
     just came back from unavailable and we always want to assert the target).
     """
-    base_entity, hvac_suffix = parse_relay_entity(device.get(CONF_DEVICE_ENTITY))
+    base_entity, hvac_suffix = device_relay(device)
     if not base_entity:
         return False
 
@@ -285,28 +392,34 @@ async def _restore_relay(hass, device, restore_data, *, force: bool):
     domain = base_entity.split(".")[0]
     state = hass.states.get(base_entity)
 
-    if percent is not None:
+    # The level is only meaningful for proportional devices. The listener persists a
+    # percent for EVERY entity (0/100 for relays and thermostats), and taking this branch for
+    # them skipped the state check below — so every HA start re-commanded devices that were
+    # already on. For a thermostat that is not harmless: "on" is sent as a set_hvac_mode,
+    # which knocked a Tuya floor thermostat off its weekly program on every restart.
+    if percent is not None and _is_proportional(device):
         log_info(f"[Restore] Setting percent {percent} for {target}")
         await set_power_for_entity(hass, target, percent)
         return True
+    if is_on is None and percent is not None:
+        is_on = percent > 0
 
     if is_on is None:
         if force:
             log_info(f"[Restore] No saved state for {base_entity}")
         return False
 
-    currently_on = False
-    if state is not None:
-        currently_on = (
-            state.state != "off" if domain == DOMAIN_CLIMATE else state.state == STATE_ON
-        )
+    currently_on = is_entity_on(domain, state) if state is not None else False
 
-    if force or is_on != currently_on:
-        log_info(f"[Restore] Setting {'ON' if is_on else 'OFF'} for {target}")
-        await set_power_for_entity(hass, target, 100 if is_on else 0)
-        return True
+    # ``force`` re-asserts a target the device may have lost while unavailable. A thermostat
+    # that came back already in the wanted on/off state has lost nothing, and re-sending
+    # would only overwrite whatever mode it is running in.
+    if is_on == currently_on and (not force or domain == DOMAIN_CLIMATE):
+        return False
 
-    return False
+    log_info(f"[Restore] Setting {'ON' if is_on else 'OFF'} for {target}")
+    await set_power_for_entity(hass, target, 100 if is_on else 0)
+    return True
 
 
 async def _restore_mode(hass, device, restore_data, *, force: bool):
@@ -334,7 +447,7 @@ async def restore_entity_state(
     """Restore the persisted state for a single entity that just became available."""
     restore_data = await _load_restore_data(hass, config_entry)
     for device in config_entry.data.get(CONF_DEVICES, []):
-        base_entity, _ = parse_relay_entity(device.get(CONF_DEVICE_ENTITY))
+        base_entity, _ = device_relay(device)
         if base_entity == entity_id:
             await _restore_relay(hass, device, restore_data, force=True)
         if device.get(CONF_ESPHOME_MODE_SELECT_ENTITY) == entity_id:

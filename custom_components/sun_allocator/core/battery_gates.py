@@ -138,14 +138,31 @@ def _effective_stop_soc(device, protection_soc) -> float:
 
 def _apply_battery_stop_floor(
     device, device_id, is_active, battery_soc, soc_configured, discharging,
-    protection_soc, gate_state, status_entry,
+    protection_soc, gate_state, status_entry, is_candidate=False,
 ) -> bool:
     """Force a running/starting device OFF on the discharge side (battery protection).
 
     Unlike the start gate, this DOES turn off a running device. ``gate_state`` carries a
     sticky block between cycles for hysteresis so it will not flap at the floor.
+
+    A candidate still in its turn-on debounce (``is_candidate`` but not yet active) only
+    gets the refusal reported, so its status reads ``filtered`` instead of alternating
+    ``debouncing_on`` / ``filtered`` each time the debounce ends in a veto. The sticky
+    block stays reserved for a real shed.
     """
     if not is_active:
+        if is_candidate and decide_battery_soc_stop(
+            battery_soc=battery_soc,
+            soc_configured=soc_configured,
+            discharging=discharging,
+            stop_soc=device.get(CONF_DEVICE_STOP_BATTERY_SOC, DEFAULT_DEVICE_STOP_BATTERY_SOC),
+            protection_soc=protection_soc,
+            was_blocked=bool(gate_state.get(device_id)),
+        ):
+            eff = _effective_stop_soc(device, protection_soc)
+            status_entry["refusal_reasons"].append(
+                f"Battery protection (SOC {battery_soc:.0f}% < {eff:.0f}%)"
+            )
         return is_active
 
     was_blocked = bool(gate_state.get(device_id))

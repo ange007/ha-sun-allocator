@@ -112,13 +112,15 @@ def test_soc_gate_inactive_candidate_unchanged():
 
 # --- Discharge-side stop floor (_apply_battery_stop_floor) ------------------
 
-def _stop_gate(stop_soc, soc, discharging, *, protection=0.0, is_active=True, gate_state=None):
+def _stop_gate(stop_soc, soc, discharging, *, protection=0.0, is_active=True, gate_state=None,
+               is_candidate=False):
     from custom_components.sun_allocator.const import CONF_DEVICE_STOP_BATTERY_SOC
     device = {CONF_DEVICE_STOP_BATTERY_SOC: stop_soc, CONF_DEVICE_NAME: "x"}
     status = {"refusal_reasons": []}
     gs = gate_state if gate_state is not None else {}
     res = pp._apply_battery_stop_floor(
-        device, "d", is_active, soc, True, discharging, protection, gs, status
+        device, "d", is_active, soc, True, discharging, protection, gs, status,
+        is_candidate=is_candidate,
     )
     return res, status, gs
 
@@ -150,6 +152,23 @@ def test_stop_floor_protection_is_absolute_any_direction():
 def test_stop_floor_inactive_unchanged():
     res, _, _ = _stop_gate(100, 10.0, True, is_active=False)
     assert res is False
+
+
+def test_stop_floor_reports_a_debouncing_candidate_it_will_veto():
+    """A device still in its turn-on debounce is not active yet, so the floor used to stay
+    silent: the status read `debouncing_on`, the floor vetoed the start once the debounce
+    ended (`filtered`), and the cycle repeated every ~30 s for as long as the battery was
+    discharging (live: ~600 status flips a day on a stop-SOC-100 dimmer). The refusal must
+    show while the candidate waits, so the status stays `filtered`."""
+    res, status, gs = _stop_gate(100, 70.0, True, is_active=False, is_candidate=True)
+    assert res is False
+    assert any("Battery protection" in r for r in status["refusal_reasons"])
+    assert gs == {}  # only a real shed arms the sticky hysteresis block
+
+
+def test_stop_floor_silent_for_a_candidate_it_would_let_run():
+    _, status, _ = _stop_gate(100, 70.0, False, is_active=False, is_candidate=True)
+    assert status["refusal_reasons"] == []
 
 
 # --- Startup reserve window -------------------------------------------------

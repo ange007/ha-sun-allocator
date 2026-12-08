@@ -235,3 +235,18 @@ def validate_device_entity(entity_id: str) -> bool:
     supported_domains = [DOMAIN_SWITCH, DOMAIN_LIGHT, DOMAIN_INPUT_BOOLEAN]
 
     return domain in supported_domains
+
+
+def redisplay_defaults(stored: Dict[str, Any] | None, user_input: Dict[str, Any] | None) -> Dict[str, Any]:
+    """Defaults for (re-)showing a step: what the user just submitted wins over stored values.
+
+    HA's frontend resets every field to the schema default whenever a step is returned —
+    including the re-show after a validation error. Building that schema from the stored
+    config alone silently reverted each retry to the old (often the broken) values, so a
+    corrected field looked as if it "would not save". On the first display ``user_input``
+    is None and this is just the stored config.
+    """
+    merged = dict(stored or {})
+    if user_input:
+        merged.update(user_input)
+    return merged

@@ -18,6 +18,7 @@ from .logger import log_debug, log_warning, log_error
 from .settings import SERVICE_CALL_TIMEOUT_SECONDS
 
 from ..const import (
+    CONF_DEVICE_ENTITY,
     DOMAIN_SELECT,
     DOMAIN_LIGHT,
     DOMAIN_SWITCH,
@@ -70,6 +71,21 @@ async def _async_call_service(
         )
     except HomeAssistantError as exc:
         log_error(f"Service {domain}.{service} failed for {label}: {exc}")
+
+
+def device_relay(device: dict) -> tuple[str | None, str | None]:
+    """``(entity_id, hvac_mode)`` for a device config — the single way to read both.
+
+    The device form stores a climate device as a clean entity id plus a separate
+    ``hvac_mode`` key; older entries carry an ``entity|mode`` suffix instead. Reading only
+    the suffix (as every runtime path did after a May 2026 refactor) silently dropped the
+    mode picked in the form and fell back to auto-detection. The suffix still wins when
+    present, so legacy entries behave exactly as before.
+    """
+    entity_id, hvac_mode = parse_relay_entity(device.get(CONF_DEVICE_ENTITY))
+    if entity_id and hvac_mode is None and entity_id.startswith(f"{DOMAIN_CLIMATE}."):
+        hvac_mode = device.get("hvac_mode") or None
+    return entity_id, hvac_mode
 
 
 def is_entity_on(domain: str, state) -> bool:

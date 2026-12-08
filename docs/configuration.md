@@ -117,6 +117,23 @@ Fine-tuning: timing, speculative surplus, per-device battery SOC gates, actual-p
 - **Active Power Threshold (W)**: (Default 10 W) Used together with the **Actual Power Sensor**. A device commanded ON but drawing **below** this threshold reports the `idle` status instead of `active` (e.g. a boiler that has reached temperature and stopped drawing power).
 - **Max On Time Per Day (min)**: (Optional, `0` = unlimited) Caps the device's total runtime per calendar day. Once the budget is reached the device is turned off and blocked from starting again until the next day.
 - **Usable Condition Template**: (Optional) An arbitrary Jinja2 template evaluated to gate device usability beyond the schedule — e.g. `{{ states('sensor.tank_temp') | float < 60 }}` to only run a heater while the tank is below 60 °C. The device is considered usable only when the template renders to a truthy value (`true`, `on`, `1`, etc.).
+- **Requires Grid**: (Optional, default off) Hard safety gate — the device may run only while the **Grid Voltage Sensor** (Battery page) reports mains present. A blackout forces it off. This gate outranks *everything*, including a manual force-on and a timed run, because a timed run deliberately bypasses battery protection: without it a blackout would let a heavy load empty the battery. It also applies to devices whose **auto-control is disabled**, so you can drive a device entirely from its vendor app and still have it cut when the mains die. With no grid sensor configured the gate does nothing. If the sensor becomes unreadable the gate keeps its last reading for 2 minutes before treating it as a blackout, so a sensor blip neither sheds the load nor, mid-blackout, briefly lets it back on. Once the grid is judged gone it takes **10 V above the threshold** (210 V with the default 200 V) to call it back, so a weak mains hovering around the threshold does not flip the verdict back and forth. A weak but steady grid that never reaches that (common at the end of a long line) still counts as back once it has stayed at or above the threshold for **10 minutes** — any dip below the threshold restarts that window — so the device is never held off for hours.
+
+  **When the grid comes back**, the gate undoes its own cut rather than leaving the device dead until you notice. It switches a device back on only when *all three* hold:
+
+  1. **we** were the one who switched it off (a device that was already off is never touched — that line is what keeps this from becoming general control of a device you opted out of),
+  2. it is **still off** — if the vendor app or you got there first, the pending restore is simply dropped,
+  3. the grid has been present **continuously for 2 minutes** — mains rarely return on one clean edge, and restoring on the first good reading would flap a heavy relay. If the cut was caused by the voltage *sensor* dropping out rather than a real low reading, it waits for **10 minutes** of steady readings instead, so a sensor that comes and goes does not cycle the relay.
+
+  There is no time limit: however long the blackout, the device comes back once the grid does.
+
+  A thermostat is switched back on in the **hvac mode it was cut from** — one that was running its own weekly program (`auto`) goes back to that program, not to a fixed manual setpoint.
+
+  For an auto-controlled device the same applies to a manual or timed force-on: the gate *freezes* it for the duration of the blackout and hands it back afterwards, instead of discarding it. A timed run that would have expired during the outage is not resurrected, and a fresh choice you make after the blackout always wins over the frozen one.
+
+  The restore state is saved, so a Home Assistant restart during a blackout does not lose it — the device still comes back when the grid does.
+
+  While the gate is holding a device down, its **Status** sensor reads `No grid (forced off)` with the measured voltage as the reason, so a blackout cut is never mistaken for the device merely being idle. The status clears the moment the grid is back, even though the restore is still waiting out the 2-minute window.
 
 ### Schedule Settings
 The **Schedule Mode** field selects how the device's allowed control window is determined:

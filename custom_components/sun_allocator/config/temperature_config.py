@@ -6,6 +6,7 @@ import voluptuous as vol
 
 from homeassistant.core import HomeAssistant
 
+from .utils import redisplay_defaults
 from ..core.logger import log_error, log_exception, audit_action
 from ..config.ui_helpers import CustomEntitySelectorBuilder
 from .temperature_config_form import build_temperature_config_schema
@@ -152,7 +153,9 @@ class TemperatureConfigMixin:
                 return await self._save_and_return()
 
         # Create schema with current values as defaults
-        schema = self._get_temperature_config_schema(self._solar_config)
+        schema = self._get_temperature_config_schema(
+            redisplay_defaults(self._solar_config, user_input)
+        )
 
         return self.async_show_form(
             step_id=STEP_TEMPERATURE_COMPENSATION,

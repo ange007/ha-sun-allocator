@@ -29,6 +29,7 @@ custom_components/sun_allocator/
 │   ├── schedule.py                # Перевірка розкладу (час/хелпер)
 │   ├── solar_optimizer.py         # MPPT / current_max_power
 │   ├── watchdog.py                # Stale-sensor fail-safe
+│   ├── input_health.py            # Repairs-попередження, коли зникає вхідний сенсор
 │   ├── services.py                # Хендлери set_relay_mode/power + device index
 │   ├── migrations.py              # ConfigEntryMigrator (версіоновані міграції)
 │   ├── settings.py                # Внутрішні tunables (константи)
@@ -128,13 +129,22 @@ flowchart LR
 
 1. **Reconcile external change** (`_detect_external_change`) — детект ручного тогла
    користувача (записує sticky manual override) або нечутливого пристрою (retry / give up).
-2. **Класифікація ручного стану** (`decide_manual_state` → `auto` / `manual_off` /
+2. **Запобіжник `require_grid`** (лише для пристроїв, що підписались) — навмисно стоїть
+   *перед* розгалуженням manual/auto, тож б'є все, включно з таймерним запуском: таймер
+   за задумом обходить захист батареї, тож без цього блекаут міг би висадити батарею
+   важким навантаженням. Мережі нема → команда OFF (лише на переході ON→OFF), заморозка
+   ручного/таймерного override у `grid_frozen_overrides`, маркер відновлення
+   `grid_forced_off`, прапорець `grid_blocked` для сенсора статусу, return 0 Вт. Мережа є →
+   `grid_blocked` знімається одразу, а заморожений override розморожується щойно мережа
+   встоялась. Пристрої з **вимкненим** авто-керуванням сюди не потрапляють взагалі — для
+   них окремо працює `_sweep_require_grid_offline` на початку `process_excess_power`.
+3. **Класифікація ручного стану** (`decide_manual_state` → `auto` / `manual_off` /
    `manual_on`):
    - `manual_off` — тримати пристрій OFF, облік 0 Вт, return.
    - `manual_on` — застосувати battery-protection force-off (`decide_battery_soc_stop`); якщо
      не спрацював — облік ручного споживання і return (в обхід фільтра розкладу / usable —
      реле належить користувачу, тому команда не переповторюється).
-3. **Тільки auto-шлях** (немає активного override):
+4. **Тільки auto-шлях** (немає активного override):
    - `_filter_device` — розклад + шаблон `check_usable`;
    - `_calculate_device_state` — гістерезис + debounce;
    - `_apply_min_on_time` → `_apply_startup_grace`;
@@ -203,6 +213,14 @@ entity / device registry (`find_esphome_mode_select`).
 | `probe_headroom_w` | `float` | Виявлений probe стійкий бюджет керованого навантаження |
 | `probe_state` | `dict` | Стан планувальника probe між тіками |
 | `probe_battery_healthy` | `bool` | Ставиться тіком probe; гейтить race-free floor бюджету |
+| `grid_blocked` | `dict[device_id, str]` | Пристрої, які запобіжник `require_grid` тримає вимкненими ЗАРАЗ → джерело статусу `no_grid`. Очищається щойно мережа повернулась |
+| `grid_forced_off` | `dict[device_id, dict]` | Маркери відновлення (`at`, `reason`, `prev_mode`) для пристроїв, вимкнених запобіжником — переживають блекаут і, через сховище відновлення (`_grid_restore`), рестарт HA, за ними працює відкладене відновлення |
+| `grid_frozen_overrides` | `dict[device_id, dict]` | Ручне/таймерне примусове вмикання, відкладене на час блекауту; розморожується коли мережа встоялась |
+| `grid_ok_since` | `datetime` | Початок поточного безперервного періоду наявності мережі (годинник `GRID_RESTORE_SETTLE_S`); скидається на будь-якому провалі |
+| `grid_weak_since` | `datetime` | Початок періоду на порозі чи вище, але нижче порогу + гістерезис; через `GRID_WEAK_RETURN_S` мережа вважається повернутою, і це значення стає `grid_ok_since` |
+| `grid_settle_needed` | `float` | Скільки мережа має бути безперервно присутня перед відновленням: `GRID_RESTORE_SETTLE_S`, або `GRID_SENSOR_STABLE_S` після вимкнення через зниклий сенсор |
+| `grid_last_verdict` | `tuple[bool, str]` | Останній вердикт від ЧИТАБЕЛЬНОГО сенсора мережі — його запобіжник тримає під час короткого зникнення сенсора (інвертори на батареї гасять показник на секунди) |
+| `grid_unknown_since` | `datetime` | Початок нечитабельності grid-сенсора (утримання `UNAVAILABLE_CLEAR_GRACE_S` перед тим як вважати це блекаутом) |
 | `last_controlled_at` | `dict[device_id, datetime]` | Час останньої команди від allocator |
 | `auto_control_switches` | `dict[device_id, SwitchEntity]` | Живі ref на сутності для синку |
 | `power_allocation` | `dict[device_id, float]` | Останнє значення алокації у Вт |
@@ -233,6 +251,13 @@ entity / device registry (`find_esphome_mode_select`).
 
 ## Ключові конвенції
 
+- **Єдині точки входу** (стежить `tests/test_single_entry_points.py`) — кожна з цих дій має рівно одну реалізацію; саме розходження копій дало два продакшн-баги циклу 1.4.0:
+  - сутність / hvac-режим пристрою → `entity_control.device_relay(device)` (ніколи `parse_relay_entity` на збереженому пристрої);
+  - «сутність увімкнена?» → `entity_control.is_entity_on(domain, state)` (клімат увімкнений, коли він не `off`);
+  - команди пристроям → `turn_on_entity` / `turn_off_entity` / `set_power_for_entity`;
+  - позачерговий прогін алокатора → `timed_run._trigger_reeval`;
+  - читання сенсора напруги мережі → `core/grid.py` (споживачі тримають власну політику вердикту поверх нього);
+  - запис у сховище відновлення → `@_serialized`-записувачі в `device_restore.py` (один lock на entry).
 - **Без HA-імпортів у `core/`** там де можливо — тримає модулі unit-тестабельними.
 - **Усе логування** через `core/logger.py` (`log_info`/`log_debug`/`log_warning`/`log_error`) — щоб `LOG_DEVICE_ACTIONS` і journal-hooks лишались консистентні.
 - **Внутрішні magic-константи** живуть у `core/settings.py`; user-facing ключі — у `const.py`.

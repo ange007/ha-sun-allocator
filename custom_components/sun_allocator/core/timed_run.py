@@ -19,12 +19,11 @@ from homeassistant.const import STATE_UNKNOWN, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 
 from .logger import log_debug, log_info
-from .entity_control import turn_on_entity, parse_relay_entity
+from .entity_control import turn_on_entity, device_relay
 
 from ..const import (
     DOMAIN,
     CONF_DEVICE_ID,
-    CONF_DEVICE_ENTITY,
     CONF_DEVICE_NAME,
     CONF_POWER_DISTRIBUTION,
 )
@@ -80,7 +79,7 @@ async def start_timed_run(
     if entry_data is None or not device_id or minutes <= 0:
         return False
 
-    relay_entity, hvac_mode = parse_relay_entity(device.get(CONF_DEVICE_ENTITY))
+    relay_entity, hvac_mode = device_relay(device)
     if not relay_entity:
         return False
     st = hass.states.get(relay_entity)

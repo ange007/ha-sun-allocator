@@ -67,6 +67,7 @@ class SunAllocatorDevicePowerSensor(BaseSunAllocatorDeviceSensor):
             "last_off_time": st.get("last_off_time"),
             "status": build_device_status(
                 self._device_id, device_status, allocated_power, auto_control_on,
+                data.get("grid_blocked", {}),
             ),
         }
         self.async_write_ha_state()

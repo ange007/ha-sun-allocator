@@ -3,22 +3,18 @@
 from datetime import timedelta
 
 import homeassistant.util.dt as dt_util
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
     STATE_UNKNOWN,
     STATE_UNAVAILABLE,
 )
 
 from .logger import log_error, log_info, log_warning
 from .settings import WATCHDOG_STALE_AFTER_MINUTES
-from .entity_control import parse_relay_entity
+from .entity_control import device_relay, turn_off_entity
 from .constants_internal import SUPPORTED_DOMAINS
 
 from ..const import (
-    CONF_DEVICE_ENTITY,
-    DOMAIN_CLIMATE,
+    CONF_DEVICE_NAME,
 )
 
 # Backward-compatible alias for the watchdog's own usage.
@@ -41,7 +37,7 @@ async def _enforce_all_off(hass, config_entry, reason: str):
 
     devices_cfg = config_entry.data.get("devices", [])
     for dev in devices_cfg:
-        entity_id, _ = parse_relay_entity(dev.get(CONF_DEVICE_ENTITY))
+        entity_id, _ = device_relay(dev)
         if not entity_id:
             continue
 
@@ -59,21 +55,11 @@ async def _enforce_all_off(hass, config_entry, reason: str):
             log_warning(f"Watchdog: unsupported domain '{domain}' for {entity_id}, skipping")
             continue
 
-        try:
-            if domain == DOMAIN_CLIMATE:
-                await hass.services.async_call(
-                    domain, "set_hvac_mode",
-                    {ATTR_ENTITY_ID: entity_id, "hvac_mode": "off"},
-                    blocking=True,
-                )
-            else:
-                await hass.services.async_call(
-                    domain, SERVICE_TURN_OFF,
-                    {ATTR_ENTITY_ID: entity_id},
-                    blocking=True,
-                )
-        except HomeAssistantError as exc:
-            log_warning(f"Watchdog OFF failed for {entity_id}: {exc}")
+        # The shared command bounds each call with a timeout and logs failures itself.
+        # Devices are switched off one after another, so an unbounded call (as the
+        # watchdog's private copy used to make) let one hung relay stall the fail-safe
+        # and leave every device after it ON.
+        await turn_off_entity(hass, entity_id, dev.get(CONF_DEVICE_NAME, ""))
 
     log_error(f"SunAllocator watchdog: fail-safe OFF enforced ({reason})")
 

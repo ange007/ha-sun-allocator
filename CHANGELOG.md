@@ -8,6 +8,130 @@ is approximate. This project tracks its version in
 `custom_components/sun_allocator/manifest.json` (used by HACS) and, from
 `1.1.0` onward, in matching `vX.Y.Z` git release tags.
 
+## [1.4.0] — 2026-12-08
+
+### Added
+- **Per-device "Requires grid" safety gate** (Advanced Device Settings) — when enabled, the
+  device may run only while the grid-voltage sensor reports mains present; a blackout forces
+  it off. This outranks everything, including a manual force-on and a timed run (a timed run
+  deliberately bypasses battery protection, so without this gate a blackout could empty the
+  battery through a heavy load such as floor heating). It also works for devices with
+  **auto-control disabled** — the intended "I drive this from the vendor app, just cut it
+  when the mains die" setup. Requires the grid-voltage sensor on the **Battery** page; with
+  no sensor configured the gate is inert. If the sensor itself becomes unreadable the gate
+  keeps its last reading for 2 minutes before treating it as a blackout — so a sensor
+  blip neither sheds the load nor, mid-blackout, briefly lets it back on. The grid
+  sensor is now watched so a blackout is acted on within seconds instead of at the next
+  excess-sensor change — but only a change of *verdict* (present ↔ absent) runs the
+  allocator, never the constant voltage jitter, so nothing that depends on the loop's rate
+  (debounce, probe dwell, retry throttle) changes for installs that merely have the sensor
+  configured for the 1.3.1 manual bypass.
+- **Symmetric restore when the grid comes back** — the gate undoes its own cut rather than
+  leaving the device dead until someone notices. It switches a device back on when *we* were
+  the one who cut it, it is still off (the vendor app or the user did not get there first),
+  and the grid has been back continuously for 2 minutes (a flickering mains must not flap a
+  heavy relay). There is no time limit — a thermostat comes back in the hvac mode it was cut
+  from, so one running its own weekly program stays on that program. The restore state is
+  kept across Home Assistant restarts. For auto-controlled devices the same applies to a
+  manual or timed force-on: the gate *freezes* it for the blackout and hands it back
+  afterwards; a timed run that expired meanwhile is not resurrected, and a stale manual
+  choice is retired by its usual daily reset.
+- **The gate does not chatter on a weak or flaky grid** — once the grid is judged gone it
+  takes 10 V above the threshold (210 V by default) to call it back, so a mains hovering
+  around 200 V no longer flips the verdict — while a weak but steady grid that never reaches
+  that (common at the end of a long line) still counts as back after 10 minutes at or above
+  the threshold, so the device is never held off for hours; and after a cut caused by the voltage *sensor*
+  dropping out (rather than a real low reading) the restore waits for 10 minutes of steady
+  readings, so a sensor that comes and goes does not cycle the relay every few minutes.
+- **`No grid (forced off)` device status** — the gate's refusal is now its own status on the
+  device status sensor, with the measured voltage as the reason, instead of a bland
+  `Filtered` / `Auto control off`. Without it a vendor-app-driven device cut by a blackout
+  just looked idle and there was no way to tell why it was not running.
+- **Repairs warning when an input sensor disappears** — a configured input (PV power or
+  voltage, consumption, battery power or SOC, grid voltage, PV forecast, temperature) that no
+  longer exists in Home Assistant for 15 minutes, or stays unavailable for 24 hours, now raises
+  an issue in *Settings → Repairs* and a log warning. Until now a missing input was read as 0
+  and failed safe but silently: when a firmware change removed the PV-voltage entity, the
+  MPPT method reported "Invalid voltage or Vmp" for days, the excess stayed at 0 and nothing
+  was allocated, with no hint why. A sensor that goes unavailable overnight (common for cloud
+  inverter integrations) is not flagged. The issue clears itself once the sensor reports a
+  value again or is replaced in the configuration.
+
+### Fixed
+- **A device whose entity went unavailable could no longer be edited** — the entity picker
+  lists only live entities, but uses the stored one as its default, so once that entity
+  was unavailable (device offline, or its integration replaced — e.g. `xtend_tuya` →
+  `tuya` renames every entity) the form failed with *"value must be one of …"* and the
+  device could not be saved at all, not even to pick the replacement. The stored entity
+  now stays selectable, marked `⚠ … (unavailable)`, next to the live list; a plain
+  re-save also keeps its stored name instead of wiping it.
+- **Device status flipped between `Debouncing (turning on)` and `Filtered` every ~30 s** while
+  the battery was discharging below a device's stop SOC (e.g. stop SOC 100 = "never
+  discharge"). The discharge-side battery floor was only checked for a device already
+  running, so a candidate in its turn-on debounce showed no refusal; when the debounce ended
+  the floor vetoed the start and the cycle began again — up to ~600 status changes a day
+  in the recorder. The floor now reports its refusal while the candidate waits, so the
+  status stays `Filtered`. What the device actually does is unchanged.
+- **Excess sensor attributes froze while the value stayed at 0** — the write deadband
+  skipped every update whose value did not move, so at night (and by day below the sharing
+  SOC) the published attributes stuck at their last real change: `battery_discharging`
+  showed `false` and `battery_power` 0 while the battery was discharging hundreds of watts.
+  The probe reads its headroom inputs (`current_max_power`, `pv_power`,
+  `forecast_untapped_w`) from these attributes, so it could also work from stale numbers.
+  A write is now skipped only when neither the value nor any significant attribute moved.
+  The discharge debounce also counted each reading twice and confirmed after 2 readings
+  instead of 3. Device control was not affected — it reads the battery sensor directly.
+- **One hung device could stop the watchdog fail-safe** — it switches devices off one after
+  another with its own copy of the OFF command, which had no timeout: a relay that never
+  answered stalled it, and every device after that one stayed on. It now uses the shared
+  command, which bounds each call.
+- **Manual choices and timed runs could be lost across a restart** — four writers (relay
+  state, manual overrides/timed runs, on-time total, startup grace) shared one storage file,
+  each doing load → change its own part → save, and they routinely run at the same moment:
+  starting a timer switches the relay and ends a control cycle together. The last save
+  discarded the others, so a 30-minute timed run started shortly before a restart was gone
+  after it. Writes to that file are now serialized.
+- **Every Home Assistant restart re-commanded devices that were already on** — the
+  startup restore took its "set level" branch for every device, because a level is stored
+  for relays and thermostats too (0/100), and that branch skipped the "already in the
+  target state" check. For a thermostat "on" is sent as a hvac mode, so each restart (and
+  each return from `unavailable`) knocked a Tuya floor thermostat off its weekly program
+  into a fixed manual setpoint. The level is now restored only for proportional devices;
+  everything else restores on/off and leaves a device that is already in the right state
+  alone.
+- **The hvac mode picked for a climate device was ignored** (regression since a May 2026
+  refactor) — the device form stores the mode next to the entity, but every runtime path
+  only read it from an old `entity|mode` suffix, so each turn-on fell back to
+  auto-detection (the first of `heat` → `heat_cool` → `auto` the device offers). Auto
+  control, the per-device switch, timed runs and state restore now use the chosen mode;
+  older entries that still carry the suffix behave exactly as before.
+- **A settings step re-shown after a validation error threw away what you had typed** —
+  every field snapped back to the stored value, so a corrected field (e.g. the fixed
+  template) was reverted on each retry and looked as if it would not save. Your input is
+  now kept on every step (device, hub, MPPT, advanced, temperature).
+- **The auto-control switch could show a state that was never saved** — editing a device
+  synced the switch as soon as the Basic step was submitted, before anything was written;
+  abandoning the flow on a later step left the switch disagreeing with the config the
+  allocator actually reads. It is now synced only after the device is saved.
+- **Usable-condition template errors showed "Translation error: MALFORMED_ARGUMENT"** —
+  the error text contained a Jinja example with `{{ }}`, which the HA frontend parses as
+  message arguments, so the real error was never shown. It now says what usually causes
+  it: the template reads an entity that is unavailable right now, and filters need a
+  default (`|float(0)` instead of `|float`).
+- **Enabling auto-control on a device was a dead end after a "no auto devices" startup**
+  (contributed in [#8](https://github.com/ange007/ha-sun-allocator/pull/8)) — if no device
+  had auto-control at startup, the excess-sensor listener, probe and watchdog timers were
+  never created, and turning the switch on later had no effect until Home Assistant was
+  restarted. The switch now bootstraps that infrastructure itself.
+- **`KeyError: 'power_allocation'` on the first manual or timed run of such an install**
+  (same PR) — the allocation map was only created inside the auto-control setup that had
+  returned early. It is now seeded when the entry loads.
+- **Auto-control switch no longer diverges from the allocator** (same PR) — it was a
+  `RestoreEntity`, so a restored state could disagree with `auto_control_enabled` in the
+  config entry, which is what the control loop actually reads: the UI showed one thing and
+  the allocator did another. The config entry is now the single source of truth; every
+  toggle is written to it, so state still survives a restart.
+
 ## [1.3.2] — 2026-09-08
 
 ### Fixed

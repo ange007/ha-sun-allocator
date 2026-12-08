@@ -45,6 +45,7 @@ class SunAllocatorDeviceStatusSensor(BaseSunAllocatorDeviceSensor):
 
         self._attr_native_value = build_device_status(
             self._device_id, device_status, allocated_power, auto_control_on,
+            data.get("grid_blocked", {}),
         )
         retry_count = st.get("retry_count", 0)
         self._attr_extra_state_attributes = {

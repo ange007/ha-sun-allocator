@@ -8,6 +8,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 
 from ..core.logger import log_debug, log_error, journal_event
+from ..core.entity_control import device_relay
 # Excess-power math lives in its own module; re-exported here for import back-compat.
 from .excess_math import (  # noqa: F401
     detect_curtailment,
@@ -21,7 +22,6 @@ from ..const import (
     CONF_DEVICES,
     CONF_DEVICE_ID,
     CONF_DEVICE_NAME,
-    CONF_DEVICE_ENTITY,
     CONF_DEVICE_ENTITY_FRIENDLY_NAME,
     CONF_AUTO_CONTROL_ENABLED,
     CONF_TEMPERATURE_COMPENSATION_ENABLED,
@@ -39,9 +39,8 @@ def get_device_entity_friendly_name(hass: HomeAssistant, device_config: Dict[str
     stored = device_config.get(CONF_DEVICE_ENTITY_FRIENDLY_NAME)
     if stored:
         return stored
-    entity_id = device_config.get(CONF_DEVICE_ENTITY)
-    if entity_id:
-        clean_id = entity_id.split("|")[0] if "|" in entity_id else entity_id
+    clean_id, _ = device_relay(device_config)
+    if clean_id:
         state = hass.states.get(clean_id)
         if state:
             fn = state.attributes.get("friendly_name")
@@ -86,6 +85,11 @@ DEVICE_STATUS_TRYING_ON = "trying_on"
 DEVICE_STATUS_TRYING_OFF = "trying_off"
 DEVICE_STATUS_UNREACHABLE = "unreachable"
 DEVICE_STATUS_IDLE = "idle"
+# The require_grid safety gate is holding the device down. Its own status rather than a
+# generic "filtered"/"auto_control_off", because it is the one refusal the integration
+# applies even to devices it otherwise does not control — without a distinct label a
+# vendor-app-driven device just looks idle and the blackout cut is invisible.
+DEVICE_STATUS_NO_GRID = "no_grid"
 
 DEVICE_STATUS_OPTIONS = [
     DEVICE_STATUS_ACTIVE,
@@ -101,6 +105,7 @@ DEVICE_STATUS_OPTIONS = [
     DEVICE_STATUS_TRYING_ON,
     DEVICE_STATUS_TRYING_OFF,
     DEVICE_STATUS_UNREACHABLE,
+    DEVICE_STATUS_NO_GRID,
 ]
 
 
@@ -109,12 +114,20 @@ def _resolve_device_status(
     device_status: Dict[str, Any],
     allocated_power: float,
     auto_control_on: bool,
+    grid_blocked: Dict[str, str] | None = None,
 ) -> tuple[str, list[str]]:
     """Core logic: return (status_key, refusal_reasons) for a device.
 
     Single source of truth used by both build_device_status (ENUM sensor)
     and build_device_reason (structured payload).
     """
+    # Checked FIRST, ahead of the auto-control short-circuit: the require_grid gate is the
+    # one refusal that also applies to devices with auto-control off, and reporting those as
+    # a bland "auto_control_off" would hide the fact that we deliberately cut them.
+    blocked_reason = (grid_blocked or {}).get(device_id) if device_id else None
+    if blocked_reason:
+        return DEVICE_STATUS_NO_GRID, [blocked_reason]
+
     if not auto_control_on:
         return DEVICE_STATUS_AUTO_CONTROL_OFF, []
 
@@ -176,9 +189,12 @@ def build_device_status(
     device_status: Dict[str, Any],
     allocated_power: float,
     auto_control_on: bool,
+    grid_blocked: Dict[str, str] | None = None,
 ) -> str:
     """Return a machine-readable status key (used with SensorDeviceClass.ENUM)."""
-    key, _ = _resolve_device_status(device_id, device_status, allocated_power, auto_control_on)
+    key, _ = _resolve_device_status(
+        device_id, device_status, allocated_power, auto_control_on, grid_blocked
+    )
     return key
 
 
@@ -187,6 +203,7 @@ def build_device_reason(
     device_status: Dict[str, Any],
     allocated_power: float,
     auto_control_on: bool,
+    grid_blocked: Dict[str, str] | None = None,
 ) -> Dict[str, Any]:
     """Return a structured reason payload for display in Lovelace cards.
 
@@ -195,7 +212,9 @@ def build_device_reason(
     can call ``state_translated`` for an i18n label and format ``refusals``
     however they want.
     """
-    key, refusals = _resolve_device_status(device_id, device_status, allocated_power, auto_control_on)
+    key, refusals = _resolve_device_status(
+        device_id, device_status, allocated_power, auto_control_on, grid_blocked
+    )
     return {"status": key, "refusals": list(refusals)}
 
 
