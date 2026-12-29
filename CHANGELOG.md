@@ -15,10 +15,10 @@ is approximate. This project tracks its version in
 - **Relay firmware examples: `Off` did not switch the relay off.** The mode select acted on the
   previous option instead of the new one, and its `turn_off()` was never performed, so `On` →
   `Off` switched the relay back on, also in the fail-safe for a lost Home Assistant connection.
-  **If you flashed a relay from `esphome_component/`, reflash it.** The examples also build
-  again: they used options that ESPHome has removed, and now need ESPHome 2026.1.0 or newer.
-  Auto-control now also switches the relay's light off directly, so it stops a relay that still
-  runs the old firmware.
+  The files did not build as published (`select.set_option` is not an ESPHome action), so this
+  concerns relays running an adapted copy: **if yours has that mode select, update and reflash
+  it.** Auto-control now also switches the relay's light off directly, which stops such a relay
+  too. All seven examples are now compiled in CI and need ESPHome 2026.1.0 or newer.
 - **A load could stay on while the inverter link was down** (`mppt_probe`, or `mppt` with a PV
   forecast). An unreadable battery power sensor counted as a healthy battery at 0 W, so the probe
   held running loads on with nothing watching the battery. The probe now keeps its budget for 2

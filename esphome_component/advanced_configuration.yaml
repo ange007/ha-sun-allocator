@@ -27,7 +27,7 @@ api:
     then:
       - logger.log: "API disconnected → turning relay OFF (fail-safe)"
       - light.turn_off: relay_light
-      - select.set_option:
+      - select.set:
           id: relay_mode
           option: "Off"
 
@@ -255,7 +255,7 @@ time:
               condition:
                 lambda: 'return id(auto_mode_schedule).state;'
               then:
-                - select.set_option:
+                - select.set:
                     id: relay_mode
                     option: Proportional
       
@@ -268,7 +268,7 @@ time:
               condition:
                 lambda: 'return id(auto_mode_schedule).state;'
               then:
-                - select.set_option:
+                - select.set:
                     id: relay_mode
                     option: Off
 

@@ -17,9 +17,9 @@ This ESPHome component controls a solid-state relay based on the untapped potent
   - Updates relay power every 10 seconds in proportional mode
   - Only activates when untapped potential exceeds 5%
 
-> **Flashed your relay from version 1.4.0 or earlier? Reflash it.** In those examples the `Off`
-> option switched the relay back on, also when Home Assistant disconnected. The examples now
-> need ESPHome 2026.1.0 or newer.
+> **Is your relay flashed with a copy of these files from version 1.4.0 or earlier?** Update its
+> mode select from the current files and reflash it. There the `Off` option switched the relay
+> back on, also when Home Assistant disconnected. The examples now need ESPHome 2026.1.0 or newer.
 
 ## Hardware Requirements
 

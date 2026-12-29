@@ -20,16 +20,16 @@ api:
       - light.turn_off: sv_relay_light_2
       - light.turn_off: sv_relay_light_3
       - light.turn_off: sv_relay_light_4
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_1
           option: "Off"
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_2
           option: "Off"
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_3
           option: "Off"
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_4
           option: "Off"
 ota:

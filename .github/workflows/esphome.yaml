@@ -39,7 +39,7 @@ jobs:
           wifi_password: "placeholder"
           fallback_password: "placeholder"
           ota_password: "placeholder"
-          api_encryption_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
           SECRETS
+          echo "api_encryption_key: \"$(openssl rand -base64 32)\"" >> esphome_component/secrets.yaml
       - name: Compile
         run: esphome compile "esphome_component/${{ matrix.config }}.yaml"

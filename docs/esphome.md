@@ -209,6 +209,7 @@ select:
             }
 ```
 
-> **Flashed your relay from these examples before this fix (version 1.4.0 or earlier)?** Reflash it.
-> In the old examples the `Off` option switched the relay back on, also when Home Assistant
-> disconnected. The examples now need ESPHome 2026.1.0 or newer.
+> **Is your relay flashed with a copy of the example files from version 1.4.0 or earlier?** Update
+> its mode select from the current files and reflash it. In the old `set_action` the `Off` option
+> switched the relay back on, also when Home Assistant disconnected. The examples now need
+> ESPHome 2026.1.0 or newer.

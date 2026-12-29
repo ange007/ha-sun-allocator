@@ -357,9 +357,9 @@ def _own_off_unconfirmed(hass, relay_entity, device_id, entry_data) -> bool:
 async def _turn_off_esphome_relay(hass, mode_select, relay_entity, device_name):
     """Switch an ESPHome relay off: its mode select first, then the light itself.
 
-    The select alone is not enough. Relays flashed with the firmware examples shipped
-    up to 1.4.0 answer ``Off`` by switching the light back on, and a lost select command
-    leaves the light on as well. The light is commanded only while it reads ON.
+    The select alone is not enough. Firmware based on the examples shipped up to 1.4.0
+    answers ``Off`` by switching the light back on, and a lost select command leaves the
+    light on as well. The light is commanded only while it reads ON.
     """
     if mode_select:
         await set_mode_for_entity(hass, mode_select, RELAY_MODE_OFF)

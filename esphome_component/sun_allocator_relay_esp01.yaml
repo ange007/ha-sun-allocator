@@ -24,7 +24,7 @@ api:
     then:
       - logger.log: "API disconnected → turning relay OFF (fail-safe)"
       - light.turn_off: sv_relay_light_1
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_1
           option: "Off"
 ota:

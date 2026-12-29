@@ -24,10 +24,10 @@ api:
       - logger.log: "API disconnected → turning relays OFF (fail-safe)"
       - light.turn_off: sv_relay_light_1
       - light.turn_off: sv_relay_light_2
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_1
           option: "Off"
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_2
           option: "Off"
 ota:
