@@ -257,7 +257,7 @@ time:
               then:
                 - select.set:
                     id: relay_mode
-                    option: Proportional
+                    option: "Proportional"
       
       # Evening - switch to off mode
       - seconds: 0
@@ -270,7 +270,7 @@ time:
               then:
                 - select.set:
                     id: relay_mode
-                    option: Off
+                    option: "Off"
 
 # Text sensor to display current status
 text_sensor:
