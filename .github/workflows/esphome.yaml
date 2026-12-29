@@ -1,0 +1,45 @@
+name: ESPHome examples
+
+# Builds every relay firmware in esphome_component/ with the current ESPHome release.
+on:
+  push:
+    paths:
+      - "esphome_component/**"
+      - ".github/workflows/esphome.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - advanced_configuration
+          - sun_allocator_relay
+          - sun_allocator_relay_c3
+          - sun_allocator_relay_esp01
+          - sun_allocator_relay_esp01_2ch
+          - sun_allocator_relay_multi_c3
+          - sun_allocator_relay_multi_d1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install ESPHome
+        run: pip install esphome
+      - name: Create placeholder secrets
+        run: |
+          cat > esphome_component/secrets.yaml <<'SECRETS'
+          wifi_ssid: "placeholder"
+          wifi_password: "placeholder"
+          fallback_password: "placeholder"
+          ota_password: "placeholder"
+          api_encryption_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          SECRETS
+      - name: Compile
+        run: esphome compile "esphome_component/${{ matrix.config }}.yaml"

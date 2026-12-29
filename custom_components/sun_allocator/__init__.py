@@ -38,6 +38,7 @@ from .core.entry_keys import (
     ED_INITIAL_PASS_TASK,
     ED_PENDING_EXCESS,
     ED_PROBE_BATTERY_HEALTHY,
+    ED_PROBE_BATTERY_LOST_SINCE,
     ED_PROBE_HEADROOM_W,
     ED_PROBE_STATE,
     ED_PROCESS_EXCESS_POWER,
@@ -776,6 +777,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
         reversed_ = cfg.get(CONF_BATTERY_POWER_REVERSED, False)
         sim = cfg.get(CONF_SIM_ENABLED)
         net_charge = 0.0
+        battery_readable = True
         if sim and cfg.get(CONF_SIM_OVERRIDE_BATTERY_POWER):
             # Mirror the excess sensor's simulation overrides so the probe's
             # feedback loop sees the same (simulated) world, not live hardware.
@@ -786,9 +788,17 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
         else:
             bp_entity = cfg.get(CONF_BATTERY_POWER)
             if bp_entity:
-                value, ok = get_sensor_state_safely(hass, bp_entity, "Battery Power")
-                if ok:
+                value, battery_readable = get_sensor_state_safely(
+                    hass, bp_entity, "Battery Power"
+                )
+                if battery_readable:
                     net_charge = probe.battery_net_charge_w(value, reversed_)
+        # Without a battery reading there is nothing to validate the headroom against.
+        lost_before = entry_data.get(ED_PROBE_BATTERY_LOST_SINCE)
+        battery_state, lost_since = probe.battery_reading_state(
+            battery_readable, lost_before, now.timestamp(), UNAVAILABLE_CLEAR_GRACE_S
+        )
+        entry_data[ED_PROBE_BATTERY_LOST_SINCE] = lost_since
         if sim and cfg.get(CONF_SIM_OVERRIDE_BATTERY_SOC):
             soc = float(cfg.get(CONF_SIM_BATTERY_SOC, DEFAULT_SIM_BATTERY_SOC))
         else:
@@ -858,20 +868,32 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
         floor_w = probe.running_controllable_floor_w(
             entry_data.get(ED_DEVICE_STATUS, {}), entry_data.get(ED_DEVICE_ON_STATE, {})
         )
-        new_state = probe.plan_headroom(
-            enabled=enabled,
-            has_target=has_target,
-            battery_soc=soc,
-            net_charge_w=net_charge,
-            discharge_tolerance_w=assist_w,
-            sharing_soc=cfg.get(CONF_BATTERY_SHARING_SOC, 0),
-            state=entry_data.get(ED_PROBE_STATE),
-            now_ts=now.timestamp(),
-            max_headroom_w=max_headroom,
-            target_w=target,
-            approach_fraction=PROBE_FORECAST_APPROACH_FRACTION,
-            floor_w=floor_w,
-        )
+        if battery_state == probe.BATTERY_READING_LOST and enabled:
+            enabled = False
+            if entry_data.get(ED_PROBE_HEADROOM_W):
+                log_warning(
+                    "[probe] battery power sensor unreadable for over %.0f s — releasing "
+                    "%.0f W of probe headroom",
+                    UNAVAILABLE_CLEAR_GRACE_S,
+                    float(entry_data[ED_PROBE_HEADROOM_W]),
+                )
+        if battery_state == probe.BATTERY_READING_HOLD:
+            new_state = entry_data.get(ED_PROBE_STATE) or probe.initial_state()
+        else:
+            new_state = probe.plan_headroom(
+                enabled=enabled,
+                has_target=has_target,
+                battery_soc=soc,
+                net_charge_w=net_charge,
+                discharge_tolerance_w=assist_w,
+                sharing_soc=cfg.get(CONF_BATTERY_SHARING_SOC, 0),
+                state=entry_data.get(ED_PROBE_STATE),
+                now_ts=now.timestamp(),
+                max_headroom_w=max_headroom,
+                target_w=target,
+                approach_fraction=PROBE_FORECAST_APPROACH_FRACTION,
+                floor_w=floor_w,
+            )
         entry_data[ED_PROBE_STATE] = new_state
         prev = float(entry_data.get(ED_PROBE_HEADROOM_W, 0.0) or 0.0)
         entry_data[ED_PROBE_HEADROOM_W] = new_state["headroom_w"]
@@ -879,7 +901,11 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
         # process_excess_power): a manual→auto transition allocates before the next
         # probe tick, so the allocator re-applies the running-load floor itself, but
         # only while the probe is active and the battery is not discharging.
-        entry_data[ED_PROBE_BATTERY_HEALTHY] = bool(enabled) and net_charge >= -assist_w
+        # Through a short dropout of the battery sensor the last verdict stands.
+        if battery_state != probe.BATTERY_READING_HOLD:
+            entry_data[ED_PROBE_BATTERY_HEALTHY] = (
+                bool(enabled) and net_charge >= -assist_w
+            )
 
         # Always re-run allocation on this periodic tick — NOT only when the headroom
         # changed. The excess sensor's write-deadband can leave excess stable for a
@@ -908,6 +934,7 @@ async def setup_auto_control(hass: HomeAssistant, config_entry: ConfigType):
     # ceiling from a previous session/method can't inflate the first allocation.
     entry_data[ED_PROBE_HEADROOM_W] = 0.0
     entry_data.pop(ED_PROBE_STATE, None)
+    entry_data.pop(ED_PROBE_BATTERY_LOST_SINCE, None)
     entry_data[ED_UNSUB_PROBE_TIMER] = async_track_time_interval(
         hass, _probe_timer_callback, timedelta(seconds=PROBE_DWELL_S)
     )

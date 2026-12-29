@@ -28,6 +28,7 @@ ED_GRID_SETTLE_NEEDED = "grid_settle_needed"
 ED_PROBE_STATE = "probe_state"
 ED_PROBE_HEADROOM_W = "probe_headroom_w"
 ED_PROBE_BATTERY_HEALTHY = "probe_battery_healthy"
+ED_PROBE_BATTERY_LOST_SINCE = "probe_battery_lost_since"
 
 # Watchdog (excess sensor liveness).
 ED_WATCHDOG_LAST_SEEN = "watchdog_last_seen"

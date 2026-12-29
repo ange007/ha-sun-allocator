@@ -36,7 +36,7 @@ attributes, which the write-deadband freezes while excess is pinned at 0).
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 from ..const import (
     CALC_METHOD_MPPT_PROBE,
@@ -60,6 +60,33 @@ def is_probe_enabled(method: Optional[str]) -> bool:
 def battery_net_charge_w(battery_power: float, battery_power_reversed: bool) -> float:
     """Battery net charge in W (positive = charging), sign-convention-independent."""
     return -battery_power if battery_power_reversed else battery_power
+
+
+BATTERY_READING_OK = "ok"
+BATTERY_READING_HOLD = "hold"
+BATTERY_READING_LOST = "lost"
+
+
+def battery_reading_state(
+    readable: bool, lost_since_ts: Optional[float], now_ts: float, grace_s: float
+) -> Tuple[str, Optional[float]]:
+    """Judge whether the probe may trust the battery power reading → ``(state, lost_since)``.
+
+    The probe is safe only because it watches the battery. An unreadable sensor is NOT a
+    battery at 0 W: read that way it looks healthy, and a running load is then held on for
+    as long as the inverter link stays down, draining a battery nobody is watching.
+
+    * ``ok``   — readable: probe as usual;
+    * ``hold`` — unreadable for less than ``grace_s``: a comms blip. Keep the budget as it
+      is, do not grow it;
+    * ``lost`` — unreadable for longer: release the whole budget.
+    """
+    if readable:
+        return BATTERY_READING_OK, None
+    since = now_ts if lost_since_ts is None else lost_since_ts
+    if now_ts - since < grace_s:
+        return BATTERY_READING_HOLD, since
+    return BATTERY_READING_LOST, since
 
 
 def growth_target_present(
