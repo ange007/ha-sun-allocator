@@ -155,7 +155,8 @@ To use this integration, you need ESPHome devices with solid-state relays and mo
 # Basic ESPHome configuration
 esphome:
   name: sun_allocator_relay
-  platform: ESP8266
+
+esp8266:
   board: d1_mini
 
 # WiFi connection
@@ -194,4 +195,21 @@ select:
       - "Proportional"
     initial_option: "Off"
     optimistic: true
+    set_action:
+      then:
+        - lambda: |-
+            // x is the option being set; the select still holds the previous one here.
+            if (x == "Off") {
+              id(relay_light).turn_off().perform();
+            } else if (x == "On") {
+              id(relay_light).turn_on().set_brightness(1.0f).perform();
+            } else if (x == "Proportional") {
+              // SunAllocator sets the brightness
+              id(relay_light).turn_on().perform();
+            }
 ```
+
+> **Is your relay flashed with a copy of the example files from version 1.4.0 or earlier?** Update
+> its mode select from the current files and reflash it. In the old `set_action` the `Off` option
+> switched the relay back on, also when Home Assistant disconnected. The examples now need
+> ESPHome 2026.1.0 or newer.

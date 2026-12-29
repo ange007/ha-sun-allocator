@@ -4,6 +4,7 @@
 esphome:
   name: sunallocator-relay-c3
   comment: "SunAllocator custom SSR controller (ESP32-C3)"
+  min_version: 2026.1.0
   platformio_options:
     board_build.flash_mode: dio
 
@@ -19,10 +20,11 @@ api:
     then:
       - logger.log: "API disconnected → turning relays OFF (fail-safe)"
       - light.turn_off: sv_relay_light_1
-      - select.set_option:
+      - select.set:
           id: sv_mode_select_1
           option: "Off"
 ota:
+  - platform: esphome
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
@@ -69,14 +71,14 @@ select:
     set_action:
       then:
         - lambda: |-
-            auto opt = id(sv_mode_select_1).state.c_str();
-            if (strcmp(opt, "Off") == 0) {
-              id(sv_relay_light_1).turn_off();
-            } else if (strcmp(opt, "On") == 0) {
+            // x is the option being set; the select still holds the previous one here.
+            if (x == "Off") {
+              id(sv_relay_light_1).turn_off().perform();
+            } else if (x == "On") {
               auto call = id(sv_relay_light_1).turn_on();
               call.set_brightness(1.0f);
               call.perform();
-            } else if (strcmp(opt, "Proportional") == 0) {
+            } else if (x == "Proportional") {
               // Proportional: turn on; HA SunAllocator will set brightness
               auto call = id(sv_relay_light_1).turn_on();
               call.perform();
@@ -95,7 +97,7 @@ interval:
     then:
       - if:
           condition:
-            lambda: 'return id(sv_mode_select_1).state == "Proportional" && id(sv_relay_light_1).current_values.get_brightness() > 0.0f;'
+            lambda: 'return id(sv_mode_select_1).current_option() == "Proportional" && id(sv_relay_light_1).current_values.get_brightness() > 0.0f;'
           then:
             - script.execute: sv_led_pulse
 
@@ -105,8 +107,8 @@ interval:
       - if:
           condition:
             lambda: |
-              bool prop_active = (id(sv_mode_select_1).state == "Proportional") && (id(sv_relay_light_1).current_values.get_brightness() > 0.0f);
-              bool enabled = (id(sv_mode_select_1).state == "On") || (id(sv_mode_select_1).state == "Proportional");
+              bool prop_active = (id(sv_mode_select_1).current_option() == "Proportional") && (id(sv_relay_light_1).current_values.get_brightness() > 0.0f);
+              bool enabled = (id(sv_mode_select_1).current_option() == "On") || (id(sv_mode_select_1).current_option() == "Proportional");
               return enabled && !prop_active;
           then:
             - output.turn_on: sv_status_led_out
@@ -118,7 +120,7 @@ interval:
     then:
       - if:
           condition:
-            lambda: 'return id(sv_mode_select_1).state == "Off";'
+            lambda: 'return id(sv_mode_select_1).current_option() == "Off";'
           then:
             - script.execute: sv_led_pulse
 

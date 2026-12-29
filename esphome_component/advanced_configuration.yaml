@@ -4,14 +4,10 @@
 # Basic ESPHome configuration
 esphome:
   name: sun_allocator_relay_advanced
-  platform: ESP8266
+  min_version: 2026.1.0
+
+esp8266:
   board: d1_mini
-  includes:
-    - sun_allocator_relay.h
-  libraries:
-    - ESP8266WiFi
-    - ESPAsyncTCP
-    - ESPAsyncWebServer
 
 # WiFi connection
 wifi:
@@ -31,13 +27,14 @@ api:
     then:
       - logger.log: "API disconnected → turning relay OFF (fail-safe)"
       - light.turn_off: relay_light
-      - select.set_option:
+      - select.set:
           id: relay_mode
           option: "Off"
 
 # Enable OTA updates
 ota:
-  password: !secret ota_password
+  - platform: esphome
+    password: !secret ota_password
 
 # Enable logging
 logger:
@@ -49,14 +46,10 @@ web_server:
 
 # Define the solid-state relay output
 output:
-  - platform: custom
-    type: float
-    lambda: |-
-      auto relay = new sun_allocator_relay::SunAllocatorRelay(new GPIOOutputPin(D1));
-      relay->set_frequency(1000);  # 1kHz PWM frequency
-      return {relay};
-    outputs:
-      - id: relay_output
+  - platform: esp8266_pwm
+    id: relay_output
+    pin: D1
+    frequency: 1000 Hz  # 1 kHz PWM frequency
 
 # Define a custom PWM light to control the relay
 light:
@@ -192,56 +185,42 @@ switch:
     name: "Safety Features"
     id: safety_features
     optimistic: true
-    initial_value: true
+    restore_mode: RESTORE_DEFAULT_ON
 
 # Script to update relay based on mode and untapped potential
 script:
   - id: update_relay
     then:
       - lambda: |-
-          std::string mode = id(relay_mode).state;
-          if (mode == "Off") {
-            // Turn off relay
-            id(relay_light).turn_off();
-          } else if (mode == "On") {
-            // Turn on relay at full power (limited by max_power_limit)
-            float max_limit = id(max_power_limit).state / 100.0;
-            id(relay_light).turn_on();
-            id(relay_light).set_brightness(max_limit);
+          const auto mode = id(relay_mode).current_option();
+          const float max_limit = id(max_power_limit).state / 100.0f;
+          const float threshold = id(min_threshold).state;
+
+          // Level to output, 0 = off. A NaN (Home Assistant has not sent the sensors
+          // yet) fails every comparison below and leaves the relay off.
+          float level = 0.0f;
+          if (mode == "On") {
+            // Full power (limited by max_power_limit)
+            level = max_limit;
           } else if (mode == "Proportional") {
-            // Set relay power proportional to untapped percentage
-            float percentage = id(untapped_percentage).state;
-            float min_threshold = id(min_threshold).state;
-            float max_limit = id(max_power_limit).state / 100.0;
-            
-            if (percentage > min_threshold) {
-              float brightness = constrain(percentage / 100.0, 0.0, max_limit);
-              id(relay_light).turn_on();
-              id(relay_light).set_brightness(brightness);
-            } else {
-              id(relay_light).turn_off();
-            }
+            // Relay power proportional to untapped percentage
+            const float percentage = id(untapped_percentage).state;
+            if (percentage > threshold) level = percentage / 100.0f;
           } else if (mode == "Adaptive") {
-            // Adaptive mode - adjust power based on both untapped potential and usage percent
-            float untapped = id(untapped_potential).state;
-            float usage = id(usage_percent).state;
-            float min_threshold = id(min_threshold).state;
-            float max_limit = id(max_power_limit).state / 100.0;
-            
-            // Calculate adaptive power level
             // Higher untapped potential and lower usage percent = higher power
-            float adaptive_factor = 0.0;
-            if (untapped > 0) {
-              adaptive_factor = (1.0 - (usage / 100.0)) * (untapped / id(max_power).state);
-              adaptive_factor = constrain(adaptive_factor, 0.0, max_limit);
-            }
-            
-            if (adaptive_factor * 100.0 > min_threshold) {
-              id(relay_light).turn_on();
-              id(relay_light).set_brightness(adaptive_factor);
-            } else {
-              id(relay_light).turn_off();
-            }
+            const float untapped = id(untapped_potential).state;
+            const float usage = id(usage_percent).state;
+            const float adaptive = (1.0f - usage / 100.0f) * (untapped / id(max_power).state);
+            if (untapped > 0.0f && adaptive * 100.0f > threshold) level = adaptive;
+          }
+          if (level > max_limit) level = max_limit;
+
+          if (level > 0.0f) {
+            auto call = id(relay_light).turn_on();
+            call.set_brightness(level);
+            call.perform();
+          } else {
+            id(relay_light).turn_off().perform();
           }
 
 # Automation to update relay based on response speed setting
@@ -250,7 +229,7 @@ interval:
     then:
       - if:
           condition:
-            lambda: 'return id(relay_mode).state != "Off";'
+            lambda: 'return id(relay_mode).current_option() != "Off";'
           then:
             - lambda: |-
                 static int counter = 0;
@@ -276,9 +255,9 @@ time:
               condition:
                 lambda: 'return id(auto_mode_schedule).state;'
               then:
-                - select.set_option:
+                - select.set:
                     id: relay_mode
-                    option: Proportional
+                    option: "Proportional"
       
       # Evening - switch to off mode
       - seconds: 0
@@ -289,16 +268,16 @@ time:
               condition:
                 lambda: 'return id(auto_mode_schedule).state;'
               then:
-                - select.set_option:
+                - select.set:
                     id: relay_mode
-                    option: Off
+                    option: "Off"
 
 # Text sensor to display current status
 text_sensor:
   - platform: template
     name: "Relay Status"
     lambda: |-
-      std::string mode = id(relay_mode).state;
+      auto mode = id(relay_mode).current_option();
       char buffer[64];
       
       if (mode == "Off") {

@@ -220,6 +220,7 @@ entity / device registry (`find_esphome_mode_select`).
 | `probe_headroom_w` | `float` | Виявлений probe стійкий бюджет керованого навантаження |
 | `probe_state` | `dict` | Стан планувальника probe між тіками |
 | `probe_battery_healthy` | `bool` | Ставиться тіком probe; гейтить race-free floor бюджету |
+| `probe_battery_lost_since` | `float` | Початок нечитабельності сенсора потужності батареї (мітка часу); після `UNAVAILABLE_CLEAR_GRACE_S` probe знімає свій бюджет |
 | `grid_blocked` | `dict[device_id, str]` | Пристрої, які запобіжник `require_grid` тримає вимкненими ЗАРАЗ → джерело статусу `no_grid`. Очищається щойно мережа повернулась |
 | `grid_forced_off` | `dict[device_id, dict]` | Маркери відновлення (`at`, `reason`, `prev_mode`) для пристроїв, вимкнених запобіжником — переживають блекаут і, через сховище відновлення (`_grid_restore`), рестарт HA, за ними працює відкладене відновлення |
 | `grid_frozen_overrides` | `dict[device_id, dict]` | Ручне/таймерне примусове вмикання, відкладене на час блекауту; розморожується коли мережа встоялась |

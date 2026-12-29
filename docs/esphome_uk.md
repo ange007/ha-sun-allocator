@@ -155,7 +155,8 @@ SunAllocator надає дві служби для керування прист
 # Basic ESPHome configuration
 esphome:
   name: sun_allocator_relay
-  platform: ESP8266
+
+esp8266:
   board: d1_mini
 
 # WiFi connection
@@ -194,4 +195,21 @@ select:
       - "Proportional"
     initial_option: "Off"
     optimistic: true
+    set_action:
+      then:
+        - lambda: |-
+            // x is the option being set; the select still holds the previous one here.
+            if (x == "Off") {
+              id(relay_light).turn_off().perform();
+            } else if (x == "On") {
+              id(relay_light).turn_on().set_brightness(1.0f).perform();
+            } else if (x == "Proportional") {
+              // SunAllocator sets the brightness
+              id(relay_light).turn_on().perform();
+            }
 ```
+
+> **Реле прошите копією файлів-прикладів із версії 1.4.0 або старішої?** Візьміть блок вибору режиму
+> з теперішніх файлів і перепрошийте реле. У старому `set_action` варіант `Off` знову вмикав реле,
+> зокрема коли зникав зв'язок із Home Assistant. Тепер приклади потребують ESPHome 2026.1.0 або
+> новішої.

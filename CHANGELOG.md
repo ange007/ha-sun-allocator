@@ -10,6 +10,23 @@ is approximate. This project tracks its version in
 
 ## [Unreleased]
 
+### Fixed
+
+- **Relay firmware examples: `Off` did not switch the relay off.** The mode select acted on the
+  previous option instead of the new one, and its `turn_off()` was never performed, so `On` →
+  `Off` switched the relay back on, also in the fail-safe for a lost Home Assistant connection.
+  The files did not build as published (`select.set_option` is not an ESPHome action), so this
+  concerns relays running an adapted copy: **if yours has that mode select, update and reflash
+  it.** Auto-control now also switches the relay's light off directly, which stops such a relay
+  too. All seven examples are now compiled in CI and need ESPHome 2026.1.0 or newer.
+- **A load could stay on while the inverter link was down** (`mppt_probe`, or `mppt` with a PV
+  forecast). An unreadable battery power sensor counted as a healthy battery at 0 W, so the probe
+  held running loads on with nothing watching the battery. The probe now keeps its budget for 2
+  minutes, without growing it, and then releases it.
+- **A lost OFF command was never repeated for ESPHome relays and dimmable lights.** If the call
+  failed or timed out, the load stayed on until the next start. It is now sent again on the next
+  cycles until the entity reads off, as for ordinary switches.
+
 ### Changed
 
 - Internal: manual/timed override handling moved into one module (`core/overrides.py`); no behaviour change.

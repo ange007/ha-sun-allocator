@@ -315,13 +315,17 @@ After processing, the allocator stores the results in shared memory and fires a 
 
 ## Watchdog
 
-A watchdog timer monitors whether the PV power sensor is still sending updates. If no update is received within the configured timeout:
+A watchdog timer checks that the integration's own excess sensor still gives a number. If it is unavailable for longer than the timeout:
 
 1. All controlled devices are turned off (fail-safe).
 2. An alert is logged.
 3. Auto-control resumes automatically once the sensor starts reporting again.
 
 The default timeout is **3 minutes** (configured via `WATCHDOG_STALE_AFTER_MINUTES` in `core/settings.py`).
+
+### When the inverter link is lost
+
+Input sensors that become unavailable are read as 0, so the excess falls to 0 W and stays a valid number: the watchdog does not fire, and devices are turned off by the normal rules for no surplus. The probe headroom (`mppt_probe`, or `mppt` with a PV forecast) is kept while the battery power sensor is unreadable for up to **2 minutes** and does not grow; after that it is released, because nothing can confirm that the battery is not paying for the load. Devices you switched on by hand stay on.
 
 ---
 

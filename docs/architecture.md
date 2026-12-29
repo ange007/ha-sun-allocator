@@ -221,6 +221,7 @@ Keys are defined in `core/entry_keys.py`.
 | `probe_headroom_w` | `float` | Probe-discovered sustainable controllable-load budget |
 | `probe_state` | `dict` | Probe planner state between ticks |
 | `probe_battery_healthy` | `bool` | Set by the probe tick; gates the race-free budget floor |
+| `probe_battery_lost_since` | `float` | Start of an unreadable battery power sensor (timestamp); after `UNAVAILABLE_CLEAR_GRACE_S` the probe releases its budget |
 | `grid_blocked` | `dict[device_id, str]` | Devices the `require_grid` gate is holding down RIGHT NOW → drives the `no_grid` status. Cleared the instant the grid returns |
 | `grid_forced_off` | `dict[device_id, dict]` | Restore markers (`at`, `reason`, `prev_mode`) for devices the gate switched off — outlives the blackout, persisted in the restore store (`_grid_restore`) so it also survives a HA restart, keyed off by the settle-delayed restore |
 | `grid_frozen_overrides` | `dict[device_id, dict]` | Manual/timed force-on parked for the duration of a blackout, thawed once the grid settles |

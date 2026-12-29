@@ -337,6 +337,37 @@ def _resolve_standard_power_used(
     return 0.0
 
 
+def _own_off_unconfirmed(hass, relay_entity, device_id, entry_data) -> bool:
+    """True when the relay still reads ON although the last word was our own OFF.
+
+    The relay's state has not changed since our last command, so nobody switched it on
+    again: the OFF never got through (timeout, Wi-Fi drop, API error). An entity this
+    session has never commanded is not ours to switch off here.
+    """
+    commanded_at = (entry_data or {}).get(ED_LAST_CONTROLLED_AT, {}).get(device_id)
+    state = hass.states.get(relay_entity) if relay_entity else None
+    if commanded_at is None or state is None:
+        return False
+    return (
+        is_entity_on(relay_entity.split(".")[0], state)
+        and state.last_changed < commanded_at
+    )
+
+
+async def _turn_off_esphome_relay(hass, mode_select, relay_entity, device_name):
+    """Switch an ESPHome relay off: its mode select first, then the light itself.
+
+    The select alone is not enough. Firmware based on the examples shipped up to 1.4.0
+    answers ``Off`` by switching the light back on, and a lost select command leaves the
+    light on as well. The light is commanded only while it reads ON.
+    """
+    if mode_select:
+        await set_mode_for_entity(hass, mode_select, RELAY_MODE_OFF)
+    state = hass.states.get(relay_entity) if relay_entity else None
+    if state is not None and is_entity_on(relay_entity.split(".")[0], state):
+        await turn_off_entity(hass, relay_entity, device_name)
+
+
 async def _control_standard_device(
     hass, device, is_active, prev_on, remaining_power, cfg, status_entry, device_on_state,
     device_sensor_cache=None, device_on_time_state=None, now=None, entry_data=None,
@@ -432,7 +463,8 @@ async def _control_standard_device(
 
 
 async def _control_custom_device(
-    hass, device, is_active, prev_on, power_to_allocate, cfg, status_entry, device_on_state
+    hass, device, is_active, prev_on, power_to_allocate, cfg, status_entry, device_on_state,
+    entry_data=None,
 ):
     """Proportional control for an ESPHome relay (mode select + light brightness).
 
@@ -467,7 +499,11 @@ async def _control_custom_device(
             device_on_state[device_id] = True
     else:
         log_debug(f"Proportional below threshold for {device_name} -> target 0 / OFF")
-        if mode_select:
+        if mode_select and (
+            prev_on or _own_off_unconfirmed(hass, relay_entity, device_id, entry_data)
+        ):
+            await _turn_off_esphome_relay(hass, mode_select, relay_entity, device_name)
+        elif mode_select:
             await set_mode_for_entity(hass, mode_select, RELAY_MODE_OFF)
         elif prev_on:
             await turn_off_entity(hass, relay_entity, device_name)
@@ -480,13 +516,14 @@ async def _control_custom_device(
 
 async def _control_esphome_onoff(
     hass, device, is_active, prev_on, remaining_power, cfg, status_entry, device_on_state,
-    device_sensor_cache=None, device_on_time_state=None, now=None,
+    device_sensor_cache=None, device_on_time_state=None, now=None, entry_data=None,
 ):
     """On/off control for an ESPHome relay via its mode select (``On`` / ``Off``)."""
     power_used = 0.0
     device_name = device.get(CONF_DEVICE_NAME)
     device_id = device.get(CONF_DEVICE_ID)
     mode_select = device.get(CONF_ESPHOME_MODE_SELECT_ENTITY)
+    relay_entity, _ = device_relay(device)
 
     status_entry["is_enabled"] = bool(is_active)
 
@@ -504,9 +541,9 @@ async def _control_esphome_onoff(
     else:
         if device_id:
             device_on_state[device_id] = False
-        if prev_on:
-            log_debug(f"ESPHome on/off {device_name}: select -> Off")
-            await set_mode_for_entity(hass, mode_select, RELAY_MODE_OFF)
+        if prev_on or _own_off_unconfirmed(hass, relay_entity, device_id, entry_data):
+            log_debug(f"ESPHome on/off {device_name}: select -> Off (prev_on={prev_on})")
+            await _turn_off_esphome_relay(hass, mode_select, relay_entity, device_name)
         status_entry.pop("is_idle", None)
         status_entry.update({"percent_target": 0.0, "percent_actual": 0.0, "allocated_w": 0.0})
 
@@ -514,7 +551,8 @@ async def _control_esphome_onoff(
 
 
 async def _control_native_dimmer_device(
-    hass, device, is_active, prev_on, power_to_allocate, cfg, status_entry, device_on_state
+    hass, device, is_active, prev_on, power_to_allocate, cfg, status_entry, device_on_state,
+    entry_data=None,
 ):
     """Proportional control for a native HA dimmable light (brightness via light.turn_on)."""
     power_used = 0.0
@@ -543,7 +581,7 @@ async def _control_native_dimmer_device(
         if device_id:
             device_on_state[device_id] = True
     else:
-        if prev_on:
+        if prev_on or _own_off_unconfirmed(hass, relay_entity, device_id, entry_data):
             await turn_off_entity(hass, relay_entity, device_name)
         if device_id:
             device_on_state[device_id] = False
@@ -852,9 +890,11 @@ async def _dispatch_device_control(
         if mode_select:
             return await _control_custom_device(
                 hass, device, is_active, prev_on, power_to_allocate, cfg, status_entry, device_on_state,
+                entry_data=entry_data,
             )
         return await _control_native_dimmer_device(
             hass, device, is_active, prev_on, power_to_allocate, cfg, status_entry, device_on_state,
+            entry_data=entry_data,
         )
 
     if mode_select:
@@ -862,7 +902,7 @@ async def _dispatch_device_control(
         return await _control_esphome_onoff(
             hass, device, is_active, prev_on, remaining_power, cfg, status_entry,
             device_on_state, device_sensor_cache=device_sensor_cache,
-            device_on_time_state=device_on_time_state, now=now,
+            device_on_time_state=device_on_time_state, now=now, entry_data=entry_data,
         )
 
     # Standard on/off device
